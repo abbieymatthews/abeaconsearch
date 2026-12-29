@@ -13,6 +13,7 @@ import { evaluateSource, stripLeadingNavList, type SourceEvidence } from './evid
 import type { WebSearchProvider } from './providers/web-search.js';
 import { fanOutWebSearch, type WebBackend } from '../search/fanout.js';
 import { detectIntent } from '../search/intent.js';
+import { isPrimarySource } from '../search/primary-source.js';
 import {
   assessLocalHit,
   canonicalUrl,
@@ -293,7 +294,9 @@ export async function gatherSources(query: string, deps: GatherDeps): Promise<Ga
           warnings.push(`${attempt.label} failed: ${attempt.detail}`);
         }
       }
-      const results = fan.results;
+      const results = [...fan.results].sort(
+        (a, b) => Number(isPrimarySource(query, b.url)) - Number(isPrimarySource(query, a.url)),
+      );
       const robotsCache = new Map<string, RobotsRules>();
       const settled = await Promise.all(
         results.slice(0, requested).map((r) => fetchWebPage(query, r, deps, robotsCache)),
@@ -338,7 +341,12 @@ export async function gatherSources(query: string, deps: GatherDeps): Promise<Ga
   });
 
   const combined = [...indexSources, ...webSources]
-    .sort((a, b) => TRUST_ORDER[a.trust] - TRUST_ORDER[b.trust])
+    .sort((a, b) =>
+      Number(b.usableForAnswer) - Number(a.usableForAnswer) ||
+      Number(isPrimarySource(query, b.url)) - Number(isPrimarySource(query, a.url)) ||
+      TRUST_ORDER[a.trust] - TRUST_ORDER[b.trust] ||
+      b.relevanceScore - a.relevanceScore,
+    )
     .slice(0, config.maxSources)
     .map((source, i) => ({ ...source, id: i + 1 }));
 

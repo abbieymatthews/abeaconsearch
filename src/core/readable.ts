@@ -59,6 +59,8 @@ export function extractReadable(
   // since plenty of real pages — Wikipedia included — nest site nav/language
   // pickers inside their main content column).
   $('script, style, noscript, template, svg, iframe, nav, header, footer, aside').remove();
+  // Remove semantic chrome even on sites that use generic div containers.
+  $('[role="navigation"], [role="banner"], [role="contentinfo"], [role="complementary"], [role="dialog"], [hidden], [aria-hidden="true"], .cookie-banner, .cookie-consent, .breadcrumb, .breadcrumbs, .newsletter-signup').remove();
   // Ensure block-level elements are separated by whitespace in the text dump.
   $('h1, h2, h3, h4, h5, h6, p, li, br, div, section, article, header, footer, tr, td, th').append(
     ' ',
@@ -71,7 +73,8 @@ export function extractReadable(
     url;
 
   const main = $('main').first();
-  const scope = main.length > 0 ? main : $('body');
+  const article = $('article').first();
+  const scope = main.length > 0 ? main : article.length > 0 ? article : $('body');
   const body = normalizeWhitespace(scope.text());
   if (body.length === 0 && title === url) return null;
 

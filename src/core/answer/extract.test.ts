@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { selectGroundedClaims, splitSentences, weaveExtractive } from './extract.js';
+import { passageSupportsClaim, selectGroundedClaims, splitSentences, weaveExtractive } from './extract.js';
 import type { RetrievedSource } from './retrieval.js';
 
 function source(
@@ -71,5 +71,17 @@ describe('weaveExtractive', () => {
 
   it('returns an empty string when there are no claims', () => {
     expect(weaveExtractive([])).toBe('');
+  });
+});
+
+describe('passageSupportsClaim', () => {
+  it('rejects changed numbers and negated evidence', () => {
+    expect(passageSupportsClaim('HTTP 503 means service unavailable.', 'HTTP 429 means service unavailable.')).toBe(false);
+    expect(passageSupportsClaim('The server supports HTTP 503 responses.', 'The server does not support HTTP 503 responses.')).toBe(false);
+    expect(passageSupportsClaim('HTTP 503 means service unavailable.', 'HTTP 503 means service unavailable.')).toBe(true);
+  });
+
+  it('does not combine unrelated passages to validate one claim', () => {
+    expect(passageSupportsClaim('The server returns HTTP 503 during maintenance.', 'The server returns HTTP 200. Maintenance happens on Fridays. HTTP 503 is discussed elsewhere.')).toBe(false);
   });
 });

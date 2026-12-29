@@ -1,5 +1,5 @@
 import type { AnswerConfidence } from './types.js';
-import { STOPWORDS } from './extract.js';
+import { passageSupportsClaim, STOPWORDS } from './extract.js';
 import { tokenize } from '../text.js';
 import type { TrustTier } from './types.js';
 
@@ -213,13 +213,6 @@ function claimTokens(text: string): string[] {
   );
 }
 
-function textSupportsClaim(sourceText: string, tokens: string[]): boolean {
-  if (tokens.length === 0) return false;
-  const haystack = new Set(tokenize(sourceText));
-  const hits = tokens.filter((t) => haystack.has(t)).length;
-  return hits >= 2 && hits / tokens.length >= 0.6;
-}
-
 /**
  * Number of distinct registrable domains that support one claim. A claim is
  * corroborated when it cites sources on ≥2 domains, or when its substantive
@@ -234,7 +227,7 @@ function claimSupportDomains(
   const domains = new Set<string>();
   for (const id of cited) {
     const source = byId.get(id);
-    if (source) domains.add(sourceDomain(source));
+    if (source && source.usableForAnswer !== false) domains.add(sourceDomain(source));
   }
   const tokens = claimTokens(claim.text);
   if (tokens.length >= 2) {
@@ -243,7 +236,7 @@ function claimSupportDomains(
       if (source.usableForAnswer === false) continue;
       const domain = sourceDomain(source);
       if (domains.has(domain)) continue;
-      if (textSupportsClaim(source.text, tokens)) domains.add(domain);
+      if (passageSupportsClaim(claim.text.replace(/\[\d+\]/g, ''), source.text)) domains.add(domain);
     }
   }
   return domains;
@@ -274,8 +267,19 @@ export function computeConfidence(input: ConfidenceInput): ConfidenceResult {
   const distinctDomains = supportedDomains.size;
 
   const parts = extractQuestionParts(input.query);
-  const missingParts = parts.filter((part) => !partAnswered(input.answerText, part));
-  const answerComplete = missingParts.length === 0;
+  const supportedText = supported.map((claim) => claim.text.replace(/\[\d+\]/g, '')).join(' ');
+  const missingParts = parts.filter((part) => !partAnswered(supportedText, part));
+  const missingLabels = missingParts.map((part) => part.label);
+  // Numeric identifiers are meaningful comparison subjects (HTTP statuses,
+  // versions, numbered standards). Citation numbers must never satisfy them.
+  if (/\b(?:difference|compare|comparison|versus|vs\.?)\b/i.test(input.query)) {
+    const subjects = [...new Set(input.query.match(/\b\d{2,}\b/g) ?? [])];
+    const covered = new Set(supportedText.match(/\b\d{2,}\b/g) ?? []);
+    for (const subject of subjects) {
+      if (!covered.has(subject)) missingLabels.push('evidence about ' + subject);
+    }
+  }
+  const answerComplete = missingLabels.length === 0;
 
   const hasOfficialOrEstablished = input.citedSources.some(
     (s) => s.trust === 'official' || s.trust === 'established',
@@ -294,7 +298,7 @@ export function computeConfidence(input: ConfidenceInput): ConfidenceResult {
     corroboratedClaims: corroborated.length,
     totalClaims: supported.length,
     answerComplete,
-    missingParts: missingParts.map((part) => part.label),
+    missingParts: missingLabels,
   };
 
   if (input.sentinelHit || supported.length === 0) {
@@ -319,7 +323,7 @@ export function computeConfidence(input: ConfidenceInput): ConfidenceResult {
     return {
       ...base,
       confidence: 'low',
-      reason: `the answer does not address ${missingParts.map((p) => p.label).join(' and ')}`,
+      reason: `the answer does not address ${missingLabels.join(' and ')}`,
       abstained: true,
     };
   }

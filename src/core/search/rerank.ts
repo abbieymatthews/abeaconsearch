@@ -5,6 +5,7 @@ import {
   type SourceType,
 } from './source-type.js';
 import type { DisplayHit, SearchIntent, SearchMode } from './types.js';
+import { isPrimarySource } from './primary-source.js';
 
 export interface RankableHit {
   hit: DisplayHit;
@@ -113,6 +114,11 @@ export function rerankHits(
     let score = item.hit.score;
 
     const domain = item.domain ?? item.hit.domain;
+    const primary = isPrimarySource(query, item.hit.url);
+    if (primary) {
+      score += 3;
+      reasons.push('first-party documentation or standard for this query');
+    }
     if (mode === 'deep') {
       const typed = typeBonus(sourceType);
       score += typed.bonus;
@@ -141,7 +147,7 @@ export function rerankHits(
     score += freshness.bonus;
     if (freshness.reason) reasons.push(freshness.reason);
 
-    if (mode === 'deep' && !freshness.reason) {
+    if (mode === 'deep' && !freshness.reason && !RECENCY_QUERY_RE.test(query) && !primary) {
       const age = ageBonus(item.publishedAt ?? item.hit.updatedAt, now.getUTCFullYear());
       score += age.bonus;
       if (age.reason) reasons.push(age.reason);

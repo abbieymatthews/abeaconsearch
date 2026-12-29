@@ -205,6 +205,9 @@ async function runBackend(
           hits.push({ ...hit, provider: provider.name, providerId: backend.id });
         }
       }
+      // Stop spending quota on alternative spellings when this provider already
+      // supplied the requested number of distinct results.
+      if (hits.length >= options.limit) break;
     } catch (err) {
       const failure = classifyProviderError(err);
       failureKinds.add(failure.kind);

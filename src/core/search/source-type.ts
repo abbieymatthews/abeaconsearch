@@ -98,7 +98,12 @@ const SEO_MEGA = new Set([
   'google.com',
 ]);
 
-const OFFICIAL_EXACT = ['europa.eu', 'un.org', 'who.int', 'imf.org', 'worldbank.org', 'oecd.org'];
+const OFFICIAL_EXACT = [
+  'europa.eu', 'un.org', 'who.int', 'imf.org', 'worldbank.org', 'oecd.org',
+  'docs.python.org', 'nodejs.org', 'typescriptlang.org', 'react.dev', 'fastify.dev',
+  'doc.rust-lang.org', 'go.dev', 'developer.mozilla.org', 'rfc-editor.org', 'ietf.org',
+  'kubernetes.io', 'docs.docker.com', 'postgresql.org', 'developers.cloudflare.com',
+];
 
 function hostMatches(host: string, suffix: string): boolean {
   return host === suffix || host.endsWith(`.${suffix}`);

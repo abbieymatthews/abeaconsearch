@@ -75,12 +75,39 @@ export function splitSentences(text: string): string[] {
  * query terms it covers, a small bonus for repeated hits, the source's trust
  * weight, and a penalty for sentences too short or too long to be useful.
  */
+export function isEvidenceBoilerplate(text: string): boolean {
+  // Require a clear UI/promotion signal, not just a word like "login" which
+  // may itself be the subject of legitimate technical documentation.
+  return /\b(?:log in\s+sign up|sign in\s+sign up|back to top|check your website now|start for free|accept all cookies|more_vert|table of contents|skip to main content)\b/i.test(text);
+}
+
+/** Conservative lexical support, not semantic entailment. Require one usable
+ * passage, preserve numbers and reject obvious polarity mismatches. */
+export function passageSupportsClaim(claim: string, sourceText: string): boolean {
+  if (isEvidenceBoilerplate(claim)) return false;
+  const clean = normalizeWhitespace(claim).replace(/[.!?]+$/, '').toLowerCase();
+  if (!clean) return false;
+  const terms = [...new Set(tokenize(clean).filter((t) => !STOPWORDS.has(t)))];
+  if (terms.length === 0) return false;
+  const numbers = clean.match(/\b\d+(?:[.,]\d+)*\b/g) ?? [];
+  for (const passage of splitSentences(sourceText)) {
+    if (isEvidenceBoilerplate(passage)) continue;
+    const normalized = normalizeWhitespace(passage).toLowerCase();
+    if (normalized.replace(/[.!?]+$/, '') === clean) return true;
+    if (NEGATION_RE.test(claim) !== NEGATION_RE.test(passage)) continue;
+    const passageNumbers = new Set(normalized.match(/\b\d+(?:[.,]\d+)*\b/g) ?? []);
+    if (numbers.some((n) => !passageNumbers.has(n))) continue;
+    const tokens = new Set(tokenize(normalized));
+    if (terms.length >= 3 && terms.filter((t) => tokens.has(t)).length / terms.length >= 0.8) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function scoreSentence(sentence: string, queryTerms: string[], weight: number): number {
   if (queryTerms.length === 0) return 0;
-  // Navigation and promotional calls to action are not factual evidence.
-  if (/\b(?:log in|sign up|back to top|check your website now|start for free|accept all cookies|more_vert|table of contents)\b/i.test(sentence)) {
-    return 0;
-  }
+  if (isEvidenceBoilerplate(sentence)) return 0;
   const tokens = tokenize(sentence);
   if (tokens.length === 0) return 0;
   const tokenSet = new Set(tokens);

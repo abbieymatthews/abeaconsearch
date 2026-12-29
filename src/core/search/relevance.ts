@@ -1,4 +1,5 @@
 import { STOPWORDS } from '../stopwords.js';
+import { isPrimarySource, primarySubject } from './primary-source.js';
 import type { BeaconDocument } from '../types.js';
 import { tokenize } from '../text.js';
 import type { SearchIntent } from './types.js';
@@ -239,6 +240,11 @@ export function webHitIsRelevant(
   // Every query token has to show up. A shared surname ("Matthews") is not a match
   // for a full name, and a shared word is not a match for a phrase.
   if (covers(originalTokens) >= 1) return true;
+  // Source preferences are not literal words that must appear in official documentation.
+  if (isPrimarySource(original, url)) {
+    const subject = significantTokens(primarySubject(original));
+    if (subject.length > 0 && covers(subject) >= 1) return true;
+  }
   const same =
     originalTokens.length === variantTokens.length &&
     originalTokens.every((term, i) => term === variantTokens[i]);

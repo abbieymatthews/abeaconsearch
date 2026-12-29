@@ -1,6 +1,7 @@
 import { isIP } from 'node:net';
 import { CALCULATION_RE, DOMAIN_RE, NETWORK_QUERY_RE, PLATE_RE } from '../query-patterns.js';
 import { isFunctionWord } from './relevance.js';
+import { primarySourceHosts, primarySubject } from './primary-source.js';
 import type { InvestigationOptions, SearchAction, SearchIntent } from './types.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -330,6 +331,9 @@ export function queryVariants(
     const subject = lookupSubject(plain);
     if (subject) push(subject);
     push(plain);
+    for (const host of primarySourceHosts(plain).slice(0, 2)) {
+      push(`${primarySubject(plain)} site:${host}`);
+    }
     const expansion = subject ? null : intentExpansion(plain, intent);
     if (expansion) push(expansion);
     if (plain.split(/\s+/).length > 1) push(`"${plain}"`);

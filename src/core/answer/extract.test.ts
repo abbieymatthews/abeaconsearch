@@ -94,3 +94,7 @@ it('retrieves relevant passages beyond the initial source window', () => {
   expect(result).toContain('HTTP 503 means service unavailable.');
   expect(result.length).toBeLessThanOrEqual(160);
 });
+it('accepts adjacent pronoun references without merging unrelated facts', () => {
+  expect(passageSupportsClaim('Penguins live in the Southern Hemisphere.', 'Penguins are flightless birds. They live almost exclusively in the Southern Hemisphere, especially around Antarctica.')).toBe(true);
+  expect(passageSupportsClaim('Penguins live in the Southern Hemisphere.', 'Penguins are flightless birds. Seals live in the Southern Hemisphere.')).toBe(false);
+});

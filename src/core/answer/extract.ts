@@ -90,7 +90,8 @@ export function passageSupportsClaim(claim: string, sourceText: string): boolean
   const terms = [...new Set(tokenize(clean).filter((t) => !STOPWORDS.has(t)))];
   if (terms.length === 0) return false;
   const numbers = clean.match(/\b\d+(?:[.,]\d+)*\b/g) ?? [];
-  for (const passage of splitSentences(sourceText)) {
+  const passages = splitSentences(sourceText);
+  for (const [index, passage] of passages.entries()) {
     if (isEvidenceBoilerplate(passage)) continue;
     const normalized = normalizeWhitespace(passage).toLowerCase();
     if (normalized.replace(/[.!?]+$/, '') === clean) return true;
@@ -98,7 +99,17 @@ export function passageSupportsClaim(claim: string, sourceText: string): boolean
     const passageNumbers = new Set(normalized.match(/\b\d+(?:[.,]\d+)*\b/g) ?? []);
     if (numbers.some((n) => !passageNumbers.has(n))) continue;
     const tokens = new Set(tokenize(normalized));
-    if (terms.length >= 3 && terms.filter((t) => tokens.has(t)).length / terms.length >= 0.8) {
+    const missing = terms.filter((term) => !tokens.has(term));
+    if (terms.length >= 3 && (terms.length - missing.length) / terms.length >= 0.8) {
+      return true;
+    }
+    // Conservative adjacent-sentence coreference: "Penguins ... They live ..."
+    // The only omitted term must be the named subject, not a missing fact.
+    if (
+      terms.length >= 4 && missing.length === 1 && missing[0] === terms[0] &&
+      /^(?:they|it|he|she)\b/i.test(passage) &&
+      tokenize(passages[index - 1] ?? '')[0] === terms[0]
+    ) {
       return true;
     }
   }

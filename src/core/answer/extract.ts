@@ -77,6 +77,10 @@ export function splitSentences(text: string): string[] {
  */
 export function scoreSentence(sentence: string, queryTerms: string[], weight: number): number {
   if (queryTerms.length === 0) return 0;
+  // Navigation and promotional calls to action are not factual evidence.
+  if (/\b(?:log in|sign up|back to top|check your website now|start for free|accept all cookies|more_vert|table of contents)\b/i.test(sentence)) {
+    return 0;
+  }
   const tokens = tokenize(sentence);
   if (tokens.length === 0) return 0;
   const tokenSet = new Set(tokens);

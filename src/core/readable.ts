@@ -46,7 +46,7 @@ export async function fetchHtml(url: string, options: FetchHtmlOptions): Promise
     let html = '';
     if (reader) {
       try {
-        while (true) {
+        for (;;) {
           requestSignal.throwIfAborted();
           const { done, value } = await reader.read();
           if (done) break;

@@ -17,7 +17,16 @@ function ipv4IsPrivate(ip: string): boolean {
 }
 
 function ipv6IsPrivate(ip: string): boolean {
-  const normalized = ip.toLowerCase().replace(/^\[|\]$/g, '');
+  // WHATWG URL parsing canonicalizes expanded and IPv4-mapped IPv6 literals.
+  let normalized: string;
+  try {
+    normalized = new URL('http://[' + ip.replace(/^\[|\]$/g, '') + ']/').hostname.replace(/^\[|\]$/g, '');
+  } catch {
+    return true;
+  }
+  // Reject non-global-unicast ranges, including mapped IPv4 in hexadecimal.
+  if (!/^[23][0-9a-f]{3}:/i.test(normalized)) return true;
+  if (/^2001:db8:|^2002:/i.test(normalized)) return true;
   if (normalized === '::1' || normalized === '::') return true;
   if (normalized.startsWith('fe80')) return true; // link-local
   if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true; // unique local
@@ -47,4 +56,27 @@ export async function hostIsPrivate(hostname: string): Promise<boolean> {
   } catch {
     return true; // fail closed
   }
+}
+
+/** Follow redirects explicitly, checking every destination before sending a
+ * request. DNS pinning at the connection layer remains a separate concern. */
+export function guardedFetch(fetchImpl: typeof fetch = fetch): typeof fetch {
+  return async (input, init) => {
+    let target = new URL(input instanceof Request ? input.url : input.toString());
+    for (let hop = 0; hop <= 5; hop++) {
+      init?.signal?.throwIfAborted();
+      if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password ||
+          await hostIsPrivate(target.hostname)) {
+        throw new Error('private, invalid or loopback redirect destination (blocked)');
+      }
+      init?.signal?.throwIfAborted();
+      const response = await fetchImpl(target.toString(), { ...init, redirect: 'manual' });
+      if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+      const location = response.headers.get('location');
+      await response.body?.cancel();
+      if (!location) throw new Error('redirect without Location header');
+      target = new URL(location, target);
+    }
+    throw new Error('too many redirects');
+  };
 }

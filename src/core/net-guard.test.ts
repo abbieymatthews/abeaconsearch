@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { addressIsPrivate, hostIsPrivate } from './net-guard.js';
+import { describe, expect, it, vi } from 'vitest';
+import { addressIsPrivate, guardedFetch, hostIsPrivate } from './net-guard.js';
 
 describe('addressIsPrivate', () => {
   it('flags loopback, private and link-local IPv4', () => {
@@ -39,4 +39,18 @@ describe('hostIsPrivate', () => {
   it('fails closed for hosts that do not resolve', async () => {
     expect(await hostIsPrivate('this-domain-should-not-resolve.invalid')).toBe(true);
   });
+});
+
+it('rejects expanded and hexadecimal IPv4-mapped loopback addresses', () => {
+  expect(addressIsPrivate('0:0:0:0:0:0:0:1')).toBe(true);
+  expect(addressIsPrivate('::ffff:7f00:1')).toBe(true);
+});
+
+it('blocks redirect destinations before contacting a private address', async () => {
+  const fetchImpl = vi.fn(async () => new Response(null, {
+    status: 302,
+    headers: { location: 'http://127.0.0.1/private' },
+  }));
+  await expect(guardedFetch(fetchImpl)('https://1.1.1.1/')).rejects.toThrow(/private/);
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
 });

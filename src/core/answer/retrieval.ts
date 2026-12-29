@@ -1,6 +1,6 @@
 import type { AnswerConfig } from '../config.js';
 import type { Logger } from '../logger.js';
-import { hostIsPrivate } from '../net-guard.js';
+import { guardedFetch, hostIsPrivate } from '../net-guard.js';
 import { extractReadable, fetchHtml } from '../readable.js';
 import { fetchRobots } from '../robots.js';
 import type { RobotsRules } from '../robots.js';
@@ -175,7 +175,9 @@ async function fetchWebPage(
   deps: GatherDeps,
   robotsCache: Map<string, RobotsRules>,
 ): Promise<RetrievedSource | { error: string; url: string }> {
-  const { config, userAgent, fetchImpl, signal } = deps;
+  const { config, userAgent, signal } = deps;
+  const rawFetch = deps.fetchImpl ?? fetch;
+  const fetchImpl = config.allowPrivateHosts ? rawFetch : guardedFetch(rawFetch);
   let parsed: URL;
   try {
     parsed = new URL(result.url);

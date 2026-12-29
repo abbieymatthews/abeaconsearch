@@ -18,11 +18,16 @@ const READY_ATTEMPTS = 300;
 const READY_INTERVAL_MS = 200;
 
 /**
- * Bump this whenever the container's environment or image needs to replace a
- * container that is already running. The Durable Object compares it with the
- * value stored in its own storage and restarts the container when they differ.
+ * Keep the existing Durable Object identity; compare the actual deployed
+ * image digest so every image update replaces a running stale container.
+ * Bump the configuration revision only for environment-only changes.
  */
-const CONTAINER_REVISION = '2026-12-25.4';
+const CONTAINER_NAMESPACE = 'primary-2026-12-25.4';
+const CONTAINER_REVISION = '2026-12-29.1';
+
+function revisionFor(container) {
+  return `${CONTAINER_REVISION}:${container.images.base}`;
+}
 
 /** Secrets and runtime settings copied from the Worker into the container. */
 const PASSTHROUGH = [
@@ -88,11 +93,12 @@ export class BeaconContainer extends DurableObject {
       const container = ctx.container;
       if (!container) return;
 
+      const revision = revisionFor(container);
       const applied = await ctx.storage.get('containerRevision');
-      if (container.running && applied !== CONTAINER_REVISION) {
-        await container.destroy(`container revision changed to ${CONTAINER_REVISION}`);
+      if (container.running && applied !== revision) {
+        await container.destroy(`container revision changed to ${revision}`);
       }
-      await ctx.storage.put('containerRevision', CONTAINER_REVISION);
+      await ctx.storage.put('containerRevision', revision);
 
       if (container.running) {
         await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
@@ -106,12 +112,16 @@ export class BeaconContainer extends DurableObject {
     // until Cloudflare evicts it, so re-check the revision on every request.
     const container = this.ctx.container;
     if (container) {
+      const revision = revisionFor(container);
       const applied = await this.ctx.storage.get('containerRevision');
-      if (applied !== CONTAINER_REVISION) {
-        if (container.running) {
-          await container.destroy(`container revision changed to ${CONTAINER_REVISION}`);
-        }
-        await this.ctx.storage.put('containerRevision', CONTAINER_REVISION);
+      if (applied !== revision) {
+        await this.ctx.blockConcurrencyWhile(async () => {
+          if ((await this.ctx.storage.get('containerRevision')) === revision) return;
+          if (container.running) {
+            await container.destroy(`container revision changed to ${revision}`);
+          }
+          await this.ctx.storage.put('containerRevision', revision);
+        });
       }
     }
 
@@ -142,6 +152,11 @@ export class BeaconContainer extends DurableObject {
           .then(envelope => this.env.QUERY_BUFFER.getByName('primary').enqueue(event.at,envelope))
           .catch(() => console.error('Encrypted query delivery failed')));
       }
+    }
+    if (incoming.pathname === '/api/health' && container) {
+      const health = new Response(response.body, response);
+      health.headers.set('x-beacon-container-revision', revisionFor(container));
+      return health;
     }
     return response;
   }
@@ -281,7 +296,7 @@ export default {
       }
     }
 
-    const response = await env.BEACON_CONTAINER.getByName('primary-' + CONTAINER_REVISION).fetch(request);
+    const response = await env.BEACON_CONTAINER.getByName(CONTAINER_NAMESPACE).fetch(request);
     if (!cacheKey || request.method !== 'GET' || !response.ok || response.headers.has('set-cookie')) {
       return response;
     }

@@ -8,6 +8,7 @@ import { normalizeWhitespace } from '../text.js';
 import type { BeaconDocument, SearchQuery, SearchResponse } from '../types.js';
 import { searchQuerySchema } from '../types.js';
 import { classifyTrust } from './trust.js';
+import { focusSourceText } from './extract.js';
 import type { TrustTier } from './types.js';
 import { evaluateSource, stripLeadingNavList, type SourceEvidence } from './evidence.js';
 import type { WebSearchProvider } from './providers/web-search.js';
@@ -79,7 +80,7 @@ function sourceFromDocument(
   doc: BeaconDocument,
   deps: GatherDeps,
 ): RetrievedSource | null {
-  const text = stripLeadingNavList(normalizeWhitespace(doc.body)).slice(0, MAX_SOURCE_CHARS);
+  const text = focusSourceText(query, stripLeadingNavList(normalizeWhitespace(doc.body)), MAX_SOURCE_CHARS);
   if (!text) return null;
   const trust = classifyTrust(doc.url, 'index', deps.config.trustedDomains);
   return {
@@ -215,8 +216,9 @@ async function fetchWebPage(
   if ('error' in fetched) return { error: fetched.error, url: result.url };
 
   const readable = extractReadable(fetched.html, fetched.finalUrl);
-  const text = stripLeadingNavList(normalizeWhitespace(readable?.body ?? '')).slice(
-    0,
+  const text = focusSourceText(
+    query,
+    stripLeadingNavList(normalizeWhitespace(readable?.body ?? '')),
     MAX_SOURCE_CHARS,
   );
   if (!text) return { error: 'no extractable content', url: result.url };

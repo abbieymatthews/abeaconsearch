@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { passageSupportsClaim, selectGroundedClaims, splitSentences, weaveExtractive } from './extract.js';
+import { focusSourceText, passageSupportsClaim, selectGroundedClaims, splitSentences, weaveExtractive } from './extract.js';
 import type { RetrievedSource } from './retrieval.js';
 
 function source(
@@ -84,4 +84,13 @@ describe('passageSupportsClaim', () => {
   it('does not combine unrelated passages to validate one claim', () => {
     expect(passageSupportsClaim('The server returns HTTP 503 during maintenance.', 'The server returns HTTP 200. Maintenance happens on Fridays. HTTP 503 is discussed elsewhere.')).toBe(false);
   });
+});
+
+it('retrieves relevant passages beyond the initial source window', () => {
+  const text = 'This paragraph is unrelated introductory material. '.repeat(200) +
+    'HTTP 429 means too many requests. HTTP 503 means service unavailable.';
+  const result = focusSourceText('Compare HTTP 429 and 503', text, 160);
+  expect(result).toContain('HTTP 429 means too many requests.');
+  expect(result).toContain('HTTP 503 means service unavailable.');
+  expect(result.length).toBeLessThanOrEqual(160);
 });

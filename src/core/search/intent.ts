@@ -330,10 +330,13 @@ export function queryVariants(
     // Single-attempt archive providers only see the first variant.
     const subject = lookupSubject(plain);
     if (subject) push(subject);
-    push(plain);
-    for (const host of primarySourceHosts(plain).slice(0, 2)) {
+    // Try a focused official-source query before broad search can fill the
+    // provider quota with secondary pages.
+    const primaryHosts = primarySourceHosts(plain).slice(0, 2);
+    for (const host of primaryHosts) {
       push(`${primarySubject(plain)} site:${host}`);
     }
+    push(plain);
     const expansion = subject ? null : intentExpansion(plain, intent);
     if (expansion) push(expansion);
     if (plain.split(/\s+/).length > 1) push(`"${plain}"`);

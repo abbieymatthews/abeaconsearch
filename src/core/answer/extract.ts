@@ -130,6 +130,42 @@ export function scoreSentence(sentence: string, queryTerms: string[], weight: nu
   return (coverage * 2 + Math.min(hits, 6) * 0.08) * weight * lengthPenalty;
 }
 
+/** Prefer relevant passages to a blind prefix truncation of a long document.
+ * Keep complete sentences in source order; never fabricate or splice claims. */
+export function focusSourceText(query: string, sourceText: string, maxChars: number): string {
+  const clean = normalizeWhitespace(sourceText);
+  if (clean.length <= maxChars) return clean;
+  const terms = queryKeywords(query);
+  const sentences = splitSentences(clean);
+  const ranked = sentences.map((text, index) => ({
+    text, index, score: scoreSentence(text, terms, 1),
+  })).filter((part) => part.score > 0 && part.text.length <= maxChars)
+    .sort((a, b) => b.score - a.score || a.index - b.index);
+  const selected = new Set<number>();
+  let remaining = maxChars;
+  const include = (index: number) => {
+    const text = sentences[index];
+    if (!text || selected.has(index) || isEvidenceBoilerplate(text) || text.length + 1 > remaining) return;
+    selected.add(index);
+    remaining -= text.length + 1;
+  };
+  // Reserve some space for each explicit numeric subject rather than letting
+  // a long standards document's first topic dominate the source window.
+  const numbers = terms.filter((term) => /^\d{2,}$/.test(term));
+  for (const number of numbers) {
+    const candidate = ranked.find((part) => tokenize(part.text).includes(number));
+    if (candidate) include(candidate.index);
+  }
+  for (const part of ranked) include(part.index);
+  // Retain nearby context for interpretation of pronouns and abbreviations.
+  for (const index of [...selected]) {
+    include(index - 1);
+    include(index + 1);
+  }
+  if (selected.size === 0) return clean.slice(0, maxChars);
+  return [...selected].sort((a, b) => a - b).map((index) => sentences[index]).join(' ');
+}
+
 const NEGATION_RE =
   /\b(not|never|no longer|isn't|doesn't|didn't|wasn't|weren't|false|denies|denied|disputed|incorrect|debunked)\b/i;
 

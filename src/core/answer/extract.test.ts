@@ -35,6 +35,16 @@ describe('splitSentences', () => {
 });
 
 describe('selectGroundedClaims', () => {
+  it('rejects promotional and navigation text even when query terms match', () => {
+    const claims = selectGroundedClaims('HTTP 429 and 503', [
+      source({
+        id: 1,
+        text: 'HTTP 429 and 503: Log in Sign Up. HTTP 429 means too many requests.',
+      }),
+    ]);
+    expect(claims.map((claim) => claim.text)).toEqual(['HTTP 429 means too many requests.']);
+  });
+
   it('picks the sentences that best match the query and ties them to their source', () => {
     const sources = [
       source({

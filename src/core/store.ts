@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeJsonAtomic } from './fs-atomic.js';
 import type { Logger } from './logger.js';
-import { SearchEngine } from './search-engine.js';
+import { SearchEngine, type IndexMutation } from './search-engine.js';
+import { SqliteIndexStore } from './sqlite-store.js';
 import type { BeaconDocument, IndexSnapshot } from './types.js';
 
 export interface PersistentEngineOptions {
@@ -52,23 +53,78 @@ export class PersistentEngine extends SearchEngine {
   private timer: NodeJS.Timeout | null = null;
   private writing: Promise<void> = Promise.resolve();
   private dirty = false;
+  private sqlite?: SqliteIndexStore;
+  private restoring = false;
+  private readonly sqlitePath?: string;
   /** Last persist failure message, cleared on a successful write. */
   lastPersistError: string | null = null;
 
   constructor(options: PersistentEngineOptions) {
     super({
-      onChange: () => {
-        this.scheduleSave();
+      onChange: (mutation) => {
+        if (this.restoring) return;
+        if (this.sqlite) this.persistMutation(mutation);
+        else this.scheduleSave();
         this.onIndexChange?.();
       },
     });
     this.indexFile = path.resolve(options.indexFile);
+    const sqlitePath = process.env.BEACON_SQLITE_PATH || process.env.SQLITE_PATH;
+    this.sqlitePath = sqlitePath?.trim() ? path.resolve(sqlitePath) : undefined;
     this.debounceMs = options.debounceMs ?? 750;
     this.logger = options.logger;
     this.onIndexChange = options.onIndexChange;
   }
 
   async load(): Promise<void> {
+    if (!this.sqlitePath) return this.loadJson();
+    if (this.sqlite) throw new Error('SQLite index already loaded');
+    if (this.sqlitePath === this.indexFile) throw new Error('SQLite path must differ from the JSON snapshot');
+    const database = new SqliteIndexStore(this.sqlitePath);
+    this.restoring = true;
+    try {
+      if (database.initialized) {
+        super.replaceAll(database.documents());
+      } else {
+        // First migration retains the original JSON snapshot unchanged.
+        await this.loadJson();
+        database.apply({ kind: 'replace', documents: this.toSnapshot().documents });
+      }
+      this.sqlite = database;
+      this.dirty = false;
+      this.lastPersistedAt = database.lastSaved;
+      this.lastPersistError = null;
+    } catch (error) {
+      database.close();
+      throw error;
+    } finally {
+      this.restoring = false;
+    }
+  }
+
+  private persistMutation(mutation: IndexMutation): void {
+    const database = this.sqlite!;
+    try {
+      this.lastPersistedAt = database.apply(mutation);
+      this.lastPersistError = null;
+    } catch (error) {
+      this.lastPersistError = error instanceof Error ? error.message : String(error);
+      this.restoring = true;
+      try {
+        super.replaceAll(database.documents());
+      } finally {
+        this.restoring = false;
+      }
+      throw error;
+    }
+  }
+
+  /** Available only on the optional SQLite backend. */
+  sqliteKeywordIds(query: string, limit?: number): string[] | undefined {
+    return this.sqlite?.keywordIds(query, limit);
+  }
+
+  private async loadJson(): Promise<void> {
     if (!existsSync(this.indexFile)) {
       this.logger?.info({ indexFile: this.indexFile }, 'no existing index; starting empty');
       return;
@@ -122,6 +178,7 @@ export class PersistentEngine extends SearchEngine {
 
   /** Force any pending write to disk and wait for it to complete. */
   async flush(): Promise<void> {
+    if (this.sqlite) return;
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
@@ -157,5 +214,7 @@ export class PersistentEngine extends SearchEngine {
 
   async close(): Promise<void> {
     await this.flush();
+    this.sqlite?.close();
+    this.sqlite = undefined;
   }
 }

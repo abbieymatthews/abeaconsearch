@@ -10,7 +10,7 @@ type VectorRow = { key: string; docId: string; text: string; embedding: number[]
 type VectorHit = { document: VectorRow; score: number };
 interface VectorApi {
   create(options: { schema: Record<string, string> }): unknown | Promise<unknown>;
-  insert(db: unknown, row: VectorRow, id: string): unknown | Promise<unknown>;
+  insert(db: unknown, row: VectorRow): string | Promise<string>;
   remove(db: unknown, id: string): unknown | Promise<unknown>;
   search(db: unknown, options: Record<string, unknown>): Promise<{ hits: VectorHit[] }> | { hits: VectorHit[] };
 }
@@ -100,6 +100,7 @@ export class SemanticSearch {
   private async run(query: SearchQuery, mode: RetrievalMode): Promise<SearchResponse> {
     const started = performance.now();
     const docs = this.engine.list();
+    const snapshot = new Map(docs.map((doc) => [doc.id, doc]));
     if (docs.length === 0) return { ...this.engine.search(query), retrieval: mode };
     if (docs.length > MAX_DOCUMENTS) throw new Error('Semantic index exceeds the initial 1000-document limit');
     const embed = await (this.embedder ??= this.loadModel().catch((error: unknown) => {
@@ -135,8 +136,7 @@ export class SemanticSearch {
         for (const [index, text] of chunks.entries()) {
           const key = createHash('sha256').update(JSON.stringify([doc.id, index])).digest('hex');
           const embedding = await embed(doc.title.slice(0, 160) + '\n' + text);
-          await api.insert(db, { key, docId: doc.id, text, embedding }, key);
-          ids.push(key);
+          ids.push(await api.insert(db, { key, docId: doc.id, text, embedding }));
         }
         this.indexed.set(doc.id, { hash, ids });
       }
@@ -155,7 +155,7 @@ export class SemanticSearch {
     for (const item of vectorResult.hits) {
       const id = item.document.docId;
       const doc = this.engine.get(id);
-      if (!doc || docs.find((candidate) => candidate.id === id) !== doc) continue;
+      if (!doc || snapshot.get(id) !== doc) continue;
       if (query.source && doc.source !== query.source) continue;
       if (!query.tags.every((tag) => doc.tags.includes(tag))) continue;
       if (!matched.has(id)) matched.set(id, item);

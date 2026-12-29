@@ -41,9 +41,14 @@ function topTermsFromSearch(
   return sliced.map(([term]) => term);
 }
 
+export type IndexMutation =
+  | { kind: 'upsert'; document: BeaconDocument }
+  | { kind: 'remove'; id: string }
+  | { kind: 'replace'; documents: BeaconDocument[] };
+
 export interface SearchEngineEvents {
   /** Called after any mutation (upsert / remove / bulk load). */
-  onChange?: () => void;
+  onChange?: (mutation: IndexMutation) => void;
 }
 
 /**
@@ -53,7 +58,7 @@ export interface SearchEngineEvents {
 export class SearchEngine {
   private mini: MiniSearch<IndexedDoc>;
   private readonly docs = new Map<string, BeaconDocument>();
-  private readonly onChange?: () => void;
+  private readonly onChange?: (mutation: IndexMutation) => void;
   lastPersistedAt: string | null = null;
 
   /**
@@ -122,7 +127,7 @@ export class SearchEngine {
     this.docs.set(id, doc);
     this.sequence.set(id, this.nextSequence++);
     this.mini.add(this.toIndexed(doc));
-    this.onChange?.();
+    this.onChange?.({ kind: 'upsert', document: doc });
     return doc;
   }
 
@@ -131,7 +136,7 @@ export class SearchEngine {
     this.mini.discard(id);
     this.docs.delete(id);
     this.sequence.delete(id);
-    this.onChange?.();
+    this.onChange?.({ kind: 'remove', id });
     return true;
   }
 
@@ -140,7 +145,7 @@ export class SearchEngine {
     this.sequence.clear();
     this.nextSequence = 0;
     this.mini = SearchEngine.createIndex();
-    this.onChange?.();
+    this.onChange?.({ kind: 'replace', documents: [] });
   }
 
   /** Replace the entire index contents (used when loading a snapshot). */
@@ -154,7 +159,7 @@ export class SearchEngine {
       this.sequence.set(doc.id, this.nextSequence++);
     }
     this.mini.addAll([...this.docs.values()].map((doc) => this.toIndexed(doc)));
-    this.onChange?.();
+    this.onChange?.({ kind: 'replace', documents });
   }
 
   search(query: SearchQuery, options: { combineWith?: 'AND' | 'OR' } = {}): SearchResponse {

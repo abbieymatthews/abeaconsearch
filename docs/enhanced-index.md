@@ -46,10 +46,25 @@ Chunks have deterministic content-derived IDs, original filename and part
 number. Re-importing identical content updates existing chunks; changed
 files create a new content version. Existing documents are not removed.
 
+## Incremental SQLite storage
+
+Set BEACON_SQLITE_PATH (or SQLITE_PATH) to an absolute database path on
+a persistent local disk using Node 22.13+. On first startup, the existing
+JSON snapshot is imported in a transaction and preserved unchanged. An
+initialization marker prevents a cleared database from re-importing stale
+JSON. Upserts and deletes update the document and FTS5 rows in a single
+transaction. WAL and FULL synchronous mode are enabled. Use one writer
+process per database. The in-memory MiniSearch index preserves existing
+keyword behavior; FTS5 BM25 candidate retrieval is available internally.
+Vector persistence is not implemented; vectors are rebuilt on restart.
+
+Cloudflare's container /tmp is ephemeral, including SQLite files there.
+Do not configure this path on production as a substitute for Durable Object
+storage. Production needs an authenticated persistence bridge and recovery
+tests before switching storage.
+
 ## Remaining release gates
 
 Install and lock optional packages, test live model inference and each binary
 parser, verify cold start/memory, harden archives, and add the public-facing
-private document UI before a production release. Durable production storage,
-SQLite migration and scalable vector persistence are not included in this
-initial change.
+private document UI before a production release. Durable production storage and scalable vector persistence are not included.

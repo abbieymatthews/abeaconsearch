@@ -245,7 +245,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     const urlPath = request.url.split('?')[0] ?? '';
     const isWrite = !SAFE_METHODS.has(request.method);
     const needsWriteAuth = isWrite && PROTECTED_PREFIXES.some((p) => urlPath.startsWith(p));
-    const needsReadAuth = !config.publicDiagnostics && diagnosticsPath(urlPath);
+    const privateRead = process.env.BEACON_PRIVATE_INDEX === 'true' &&
+      ['/api/search', '/api/suggest', '/api/documents', '/api/stats', '/api/answer', '/api/query']
+        .some((prefix) => urlPath === prefix || urlPath.startsWith(prefix + '/'));
+    const needsReadAuth = privateRead || (!config.publicDiagnostics && diagnosticsPath(urlPath));
     if (!needsWriteAuth && !needsReadAuth) return;
 
     const auth = request.headers.authorization;

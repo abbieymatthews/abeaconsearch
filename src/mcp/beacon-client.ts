@@ -19,9 +19,11 @@ export class BeaconClient {
     try {
       response = await this.fetchImpl(`${this.baseUrl}${path}`, {
         ...init,
+        redirect: 'error',
         headers: {
           'content-type': 'application/json',
           accept: 'application/json',
+          ...(process.env.BEACON_ADMIN_TOKEN ? { authorization: 'Bearer ' + process.env.BEACON_ADMIN_TOKEN } : {}),
           ...init?.headers,
         },
       });
@@ -75,17 +77,23 @@ export class BeaconClient {
 
   search(params: {
     q: string;
+    retrieval?: 'keyword' | 'semantic' | 'hybrid';
     limit?: number;
     tags?: string[];
     source?: string;
     sort?: 'relevance' | 'newest' | 'oldest' | 'title';
   }): Promise<SearchResponse> {
     const qs = new URLSearchParams({ q: params.q });
+    if (params.retrieval) qs.set('retrieval', params.retrieval);
     if (params.limit) qs.set('limit', String(params.limit));
     if (params.source) qs.set('source', params.source);
     if (params.sort && params.sort !== 'relevance') qs.set('sort', params.sort);
     for (const tag of params.tags ?? []) qs.append('tags', tag);
     return this.request(`/api/search?${qs.toString()}`);
+  }
+
+  indexFile(filename: string, content: string): Promise<{ indexed: number; ids: string[] }> {
+    return this.request('/api/documents/file', { method: 'POST', body: JSON.stringify({ filename, content }) });
   }
 
   addDocument(doc: {

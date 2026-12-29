@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { PersistentEngine } from './store.js';
+import { searchQuerySchema } from './types.js';
 
 const supportsSqlite = Number(process.versions.node.split('.')[0]) >= 22;
 
@@ -19,6 +20,7 @@ describe.skipIf(!supportsSqlite)('SQLite index persistence', () => {
       expect(engine.get('first')?.body).toBe('Water leak');
       engine.upsert({ id: 'second', title: 'Pipe repair', body: 'Water valve', tags: [] });
       expect(engine.sqliteKeywordIds('valve')).toEqual(['second']);
+      expect(engine.searchFts(searchQuerySchema.parse({ q: 'valve' }))?.hits[0]?.id).toBe('second');
       const vector = Array.from({ length: 384 }, () => 0.5);
       engine.saveEmbedding('second', 'test-model', vector);
       expect(engine.cachedEmbedding('second', 'test-model')).toEqual(vector);

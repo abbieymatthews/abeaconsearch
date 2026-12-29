@@ -57,7 +57,9 @@ initialization marker prevents a cleared database from re-importing stale
 JSON. Upserts and deletes update the document and FTS5 rows in a single
 transaction. WAL and FULL synchronous mode are enabled. Use one writer
 process per database. The in-memory MiniSearch index preserves existing
-keyword behavior; FTS5 BM25 candidate retrieval is available internally.
+keyword behavior. Use GET /api/search?retrieval=fts&q=term for explicit
+SQLite FTS5 BM25-ranked retrieval (up to 500 candidates, rank-based output
+scores). Strict and quoted queries retain compatible keyword behavior.
 Embedding vectors are stored as 384 little-endian float32 values in BLOBs.
 Mutation invalidates the affected document cache. The in-memory Orama index
 is rebuilt on restart using the persisted embeddings.

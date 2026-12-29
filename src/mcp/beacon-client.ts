@@ -77,7 +77,7 @@ export class BeaconClient {
 
   search(params: {
     q: string;
-    retrieval?: 'keyword' | 'semantic' | 'hybrid';
+    retrieval?: 'keyword' | 'semantic' | 'hybrid' | 'fts';
     limit?: number;
     tags?: string[];
     source?: string;

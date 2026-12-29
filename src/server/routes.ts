@@ -369,10 +369,15 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
     app.get('/search', async (request, reply) => {
       const query = searchQuerySchema.parse(request.query);
       const { retrieval } = z.object({
-        retrieval: z.enum(['keyword', 'semantic', 'hybrid']).optional(),
+        retrieval: z.enum(['keyword', 'semantic', 'hybrid', 'fts']).optional(),
       }).parse(request.query);
       if (!retrieval && process.env.BEACON_SEMANTIC_ENABLED !== 'true') return engine.search(query);
       if (retrieval === 'keyword') return engine.search(query);
+      if (retrieval === 'fts') {
+        return engine.searchFts(query) ?? reply.code(503).send({
+          error: 'fts_unavailable', message: 'FTS5 requires the SQLite backend',
+        });
+      }
       if (process.env.BEACON_SEMANTIC_ENABLED !== 'true') {
         return reply.code(503).send({ error: 'semantic_disabled', message: 'Semantic retrieval is not enabled' });
       }

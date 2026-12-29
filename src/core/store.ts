@@ -5,7 +5,9 @@ import { writeJsonAtomic } from './fs-atomic.js';
 import type { Logger } from './logger.js';
 import { SearchEngine, type IndexMutation } from './search-engine.js';
 import { SqliteIndexStore } from './sqlite-store.js';
-import type { BeaconDocument, IndexSnapshot } from './types.js';
+import type { BeaconDocument, IndexSnapshot, SearchQuery, SearchResponse, SearchHit } from './types.js';
+import { highlight, makeSnippet, tokenize } from './text.js';
+import { quotedPhrases } from './search/intent.js';
 
 export interface PersistentEngineOptions {
   indexFile: string;
@@ -122,6 +124,36 @@ export class PersistentEngine extends SearchEngine {
   /** Available only on the optional SQLite backend. */
   sqliteKeywordIds(query: string, limit?: number): string[] | undefined {
     return this.sqlite?.keywordIds(query, limit);
+  }
+
+  /** Explicit FTS5 retrieval. Legacy fuzzy/strict keyword mode is unchanged. */
+  searchFts(query: SearchQuery): SearchResponse | undefined {
+    if (!this.sqlite) return undefined;
+    if (!query.q.trim() || query.sort !== 'relevance' || query.combineWith === 'AND' ||
+        !query.allowPartialMatch || quotedPhrases(query.q).length) {
+      return { ...this.search(query), retrieval: 'keyword' };
+    }
+    const started = performance.now();
+    const terms = tokenize(query.q);
+    const facets = { tags: {} as Record<string, number>, sources: {} as Record<string, number> };
+    const hits: SearchHit[] = [];
+    for (const [index, id] of this.sqlite.keywordIds(query.q, 500).entries()) {
+      const doc = this.get(id);
+      if (!doc || (query.source && doc.source !== query.source) ||
+          !query.tags.every((tag) => doc.tags.includes(tag))) continue;
+      hits.push({
+        id, title: highlight(doc.title, terms), snippet: highlight(makeSnippet(doc.body, terms), terms),
+        url: doc.url, tags: doc.tags, source: doc.source, terms,
+        score: Number((1 / (index + 1)).toFixed(6)),
+      });
+      for (const tag of doc.tags) facets.tags[tag] = (facets.tags[tag] ?? 0) + 1;
+      if (doc.source) facets.sources[doc.source] = (facets.sources[doc.source] ?? 0) + 1;
+    }
+    return {
+      query: query.q.trim(), total: hits.length, offset: query.offset, limit: query.limit,
+      hits: hits.slice(query.offset, query.offset + query.limit), facets, retrieval: 'fts',
+      tookMs: Math.round(performance.now() - started),
+    };
   }
 
   cachedEmbedding(docId: string, key: string): number[] | undefined {

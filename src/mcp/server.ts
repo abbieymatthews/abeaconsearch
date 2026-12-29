@@ -1,3 +1,6 @@
+import { realpath, stat, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { MAX_FILE_BYTES } from '../core/file-ingestion.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { Config } from '../core/config.js';
@@ -277,6 +280,54 @@ export function buildMcpServer(options: BuildMcpServerOptions): McpServer {
     async () => {
       try {
         return ok(await beacon.stats());
+      } catch (error) {
+        return fail(error instanceof Error ? error.message : String(error));
+      }
+    },
+  );
+
+  for (const retrieval of ['semantic', 'hybrid'] as const) {
+    server.registerTool(
+      'beacon_' + retrieval + '_search',
+      {
+        title: 'Beacon ' + retrieval + ' search',
+        description: 'Search the local document index using embeddings; hybrid also uses keyword relevance.',
+        inputSchema: { query: z.string().trim().min(1).max(1024), limit: z.number().int().min(1).max(50).optional() },
+      },
+      async (args) => {
+        try { return ok(await beacon.search({ q: args.query, limit: args.limit, retrieval })); }
+        catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
+      },
+    );
+  }
+
+  server.registerTool(
+    'beacon_index_file',
+    {
+      title: 'Index a file from an authorised local folder',
+      description: 'Extract and index a file within BEACON_FILE_ROOT into a private loopback Beacon instance.',
+      inputSchema: { path: z.string().min(1).max(4096) },
+    },
+    async (args) => {
+      try {
+        const root = process.env.BEACON_FILE_ROOT;
+        if (!root || !process.env.BEACON_ADMIN_TOKEN) return fail('Local file indexing requires BEACON_FILE_ROOT and BEACON_ADMIN_TOKEN');
+        const endpoint = new URL(beaconApiUrl);
+        if (!['http:', 'https:'].includes(endpoint.protocol) ||
+            !['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname)) {
+          return fail('File indexing is restricted to a loopback Beacon API');
+        }
+        const directory = await realpath(root);
+        const file = await realpath(path.resolve(directory, args.path));
+        const relative = path.relative(directory, file);
+        if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+          return fail('File is outside the authorised folder');
+        }
+        const info = await stat(file);
+        if (!info.isFile() || info.size > MAX_FILE_BYTES) return fail('File is not a regular file or exceeds 5 MiB');
+        const bytes = await readFile(file);
+        if (bytes.length > MAX_FILE_BYTES) return fail('File exceeds 5 MiB');
+        return ok(await beacon.indexFile(path.basename(file), bytes.toString('base64')));
       } catch (error) {
         return fail(error instanceof Error ? error.message : String(error));
       }

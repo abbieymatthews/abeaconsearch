@@ -3,8 +3,11 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeJsonAtomic } from './fs-atomic.js';
 import type { Logger } from './logger.js';
-import { SearchEngine } from './search-engine.js';
-import type { BeaconDocument, IndexSnapshot } from './types.js';
+import { SearchEngine, type IndexMutation } from './search-engine.js';
+import { SqliteIndexStore } from './sqlite-store.js';
+import type { BeaconDocument, IndexSnapshot, SearchQuery, SearchResponse, SearchHit } from './types.js';
+import { highlight, makeSnippet, tokenize } from './text.js';
+import { quotedPhrases } from './search/intent.js';
 
 export interface PersistentEngineOptions {
   indexFile: string;
@@ -52,23 +55,116 @@ export class PersistentEngine extends SearchEngine {
   private timer: NodeJS.Timeout | null = null;
   private writing: Promise<void> = Promise.resolve();
   private dirty = false;
+  private sqlite?: SqliteIndexStore;
+  private restoring = false;
+  private readonly sqlitePath?: string;
   /** Last persist failure message, cleared on a successful write. */
   lastPersistError: string | null = null;
 
   constructor(options: PersistentEngineOptions) {
     super({
-      onChange: () => {
-        this.scheduleSave();
+      onChange: (mutation) => {
+        if (this.restoring) return;
+        if (this.sqlite) this.persistMutation(mutation);
+        else this.scheduleSave();
         this.onIndexChange?.();
       },
     });
     this.indexFile = path.resolve(options.indexFile);
+    const sqlitePath = process.env.BEACON_SQLITE_PATH || process.env.SQLITE_PATH;
+    this.sqlitePath = sqlitePath?.trim() ? path.resolve(sqlitePath) : undefined;
     this.debounceMs = options.debounceMs ?? 750;
     this.logger = options.logger;
     this.onIndexChange = options.onIndexChange;
   }
 
   async load(): Promise<void> {
+    if (!this.sqlitePath) return this.loadJson();
+    if (this.sqlite) throw new Error('SQLite index already loaded');
+    if (this.sqlitePath === this.indexFile) throw new Error('SQLite path must differ from the JSON snapshot');
+    const database = new SqliteIndexStore(this.sqlitePath);
+    this.restoring = true;
+    try {
+      if (database.initialized) {
+        super.replaceAll(database.documents());
+      } else {
+        // First migration retains the original JSON snapshot unchanged.
+        await this.loadJson();
+        database.apply({ kind: 'replace', documents: this.toSnapshot().documents });
+      }
+      this.sqlite = database;
+      this.dirty = false;
+      this.lastPersistedAt = database.lastSaved;
+      this.lastPersistError = null;
+    } catch (error) {
+      database.close();
+      throw error;
+    } finally {
+      this.restoring = false;
+    }
+  }
+
+  private persistMutation(mutation: IndexMutation): void {
+    const database = this.sqlite!;
+    try {
+      this.lastPersistedAt = database.apply(mutation);
+      this.lastPersistError = null;
+    } catch (error) {
+      this.lastPersistError = error instanceof Error ? error.message : String(error);
+      this.restoring = true;
+      try {
+        super.replaceAll(database.documents());
+      } finally {
+        this.restoring = false;
+      }
+      throw error;
+    }
+  }
+
+  /** Available only on the optional SQLite backend. */
+  sqliteKeywordIds(query: string, limit?: number): string[] | undefined {
+    return this.sqlite?.keywordIds(query, limit);
+  }
+
+  /** Explicit FTS5 retrieval. Legacy fuzzy/strict keyword mode is unchanged. */
+  searchFts(query: SearchQuery): SearchResponse | undefined {
+    if (!this.sqlite) return undefined;
+    if (!query.q.trim() || query.sort !== 'relevance' || query.combineWith === 'AND' ||
+        !query.allowPartialMatch || quotedPhrases(query.q).length) {
+      return { ...this.search(query), retrieval: 'keyword' };
+    }
+    const started = performance.now();
+    const terms = tokenize(query.q);
+    const facets = { tags: {} as Record<string, number>, sources: {} as Record<string, number> };
+    const hits: SearchHit[] = [];
+    for (const [index, id] of this.sqlite.keywordIds(query.q, 500).entries()) {
+      const doc = this.get(id);
+      if (!doc || (query.source && doc.source !== query.source) ||
+          !query.tags.every((tag) => doc.tags.includes(tag))) continue;
+      hits.push({
+        id, title: highlight(doc.title, terms), snippet: highlight(makeSnippet(doc.body, terms), terms),
+        url: doc.url, tags: doc.tags, source: doc.source, terms,
+        score: Number((1 / (index + 1)).toFixed(6)),
+      });
+      for (const tag of doc.tags) facets.tags[tag] = (facets.tags[tag] ?? 0) + 1;
+      if (doc.source) facets.sources[doc.source] = (facets.sources[doc.source] ?? 0) + 1;
+    }
+    return {
+      query: query.q.trim(), total: hits.length, offset: query.offset, limit: query.limit,
+      hits: hits.slice(query.offset, query.offset + query.limit), facets, retrieval: 'fts',
+      tookMs: Math.round(performance.now() - started),
+    };
+  }
+
+  cachedEmbedding(docId: string, key: string): number[] | undefined {
+    return this.sqlite?.embedding(docId, key);
+  }
+
+  saveEmbedding(docId: string, key: string, vector: number[]): void {
+    this.sqlite?.saveEmbedding(docId, key, vector);
+  }
+
+  private async loadJson(): Promise<void> {
     if (!existsSync(this.indexFile)) {
       this.logger?.info({ indexFile: this.indexFile }, 'no existing index; starting empty');
       return;
@@ -122,6 +218,7 @@ export class PersistentEngine extends SearchEngine {
 
   /** Force any pending write to disk and wait for it to complete. */
   async flush(): Promise<void> {
+    if (this.sqlite) return;
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
@@ -157,5 +254,7 @@ export class PersistentEngine extends SearchEngine {
 
   async close(): Promise<void> {
     await this.flush();
+    this.sqlite?.close();
+    this.sqlite = undefined;
   }
 }

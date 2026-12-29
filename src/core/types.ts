@@ -164,6 +164,8 @@ export interface SearchHit {
 }
 
 export interface SearchResponse {
+  /** Present when the enhanced retrieval endpoint is used. */
+  retrieval?: 'keyword' | 'semantic' | 'hybrid' | 'fts';
   query: string;
   total: number;
   limit: number;

@@ -245,7 +245,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     const urlPath = request.url.split('?')[0] ?? '';
     const isWrite = !SAFE_METHODS.has(request.method);
     const needsWriteAuth = isWrite && PROTECTED_PREFIXES.some((p) => urlPath.startsWith(p));
-    const needsReadAuth = !config.publicDiagnostics && diagnosticsPath(urlPath);
+    const privateRead = process.env.BEACON_PRIVATE_INDEX === 'true' &&
+      urlPath !== '/api/health' && urlPath !== '/health';
+    const needsReadAuth = privateRead || (!config.publicDiagnostics && diagnosticsPath(urlPath));
     if (!needsWriteAuth && !needsReadAuth) return;
 
     const auth = request.headers.authorization;
@@ -257,7 +259,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       return reply.status(403).send({
         error: 'forbidden',
         message: needsReadAuth
-          ? 'Diagnostics are not public on this instance'
+          ? 'This resource is not public on this instance'
           : 'Admin writes are disabled on this server (BEACON_ADMIN_TOKEN is not set)',
       });
     }

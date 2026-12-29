@@ -56,6 +56,9 @@ describe('Beacon MCP server', () => {
     expect(names).toEqual(
       [
         'beacon_index_document',
+        'beacon_index_file',
+        'beacon_semantic_search',
+        'beacon_hybrid_search',
         'beacon_search',
         'beacon_stats',
         'check_number_plate',
@@ -136,6 +139,17 @@ describe('Beacon MCP server', () => {
     expect(data.total).toBe(1);
     expect(fetchMock).toHaveBeenCalled();
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/api/search?q=hello');
+  });
+
+  it('proxies semantic and hybrid retrieval modes', async () => {
+    for (const retrieval of ['semantic', 'hybrid']) {
+      const result = await client.callTool({
+        name: 'beacon_' + retrieval + '_search',
+        arguments: { query: 'plumbing repair', limit: 5 },
+      });
+      expect(JSON.parse(textOf(result)).total).toBe(1);
+      expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain('retrieval=' + retrieval);
+    }
   });
 
   it('proxies beacon_stats to the HTTP API', async () => {

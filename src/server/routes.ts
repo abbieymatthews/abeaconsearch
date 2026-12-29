@@ -1,3 +1,5 @@
+import { SemanticSearch } from '../core/semantic-search.js';
+import { documentChunks, extractDocument, MAX_FILE_BYTES } from '../core/file-ingestion.js';
 import { isIP } from 'node:net';
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
@@ -363,9 +365,54 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
 
     app.get('/stats', async () => engine.stats(config.indexFile));
 
-    app.get('/search', async (request) => {
+    const semantic = new SemanticSearch(engine);
+    app.get('/search', async (request, reply) => {
       const query = searchQuerySchema.parse(request.query);
-      return engine.search(query);
+      const { retrieval } = z.object({
+        retrieval: z.enum(['keyword', 'semantic', 'hybrid', 'fts']).optional(),
+      }).parse(request.query);
+      if (!retrieval && process.env.BEACON_SEMANTIC_ENABLED !== 'true') return engine.search(query);
+      if (retrieval === 'keyword') return engine.search(query);
+      if (retrieval === 'fts') {
+        return engine.searchFts(query) ?? reply.code(503).send({
+          error: 'fts_unavailable', message: 'FTS5 requires the SQLite backend',
+        });
+      }
+      if (process.env.BEACON_SEMANTIC_ENABLED !== 'true') {
+        return reply.code(503).send({ error: 'semantic_disabled', message: 'Semantic retrieval is not enabled' });
+      }
+      try {
+        return await semantic.search(query, retrieval ?? 'hybrid');
+      } catch (error) {
+        request.log.warn({ err: error }, 'semantic retrieval unavailable');
+        if (!retrieval) return { ...engine.search(query), retrieval: 'keyword' };
+        return reply.code(503).send({ error: 'semantic_unavailable', message: 'Semantic retrieval unavailable; keyword search remains available' });
+      }
+    });
+
+    // File ingestion is opt-in and restricted to a private index. Existing
+    // admin authentication also protects this route.
+    app.post('/documents/file', async (request, reply) => {
+      if (process.env.BEACON_PRIVATE_INDEX !== 'true' || process.env.BEACON_FILE_INGESTION !== 'true') {
+        throw new HttpError(403, 'Private file ingestion is disabled');
+      }
+      const input = z.object({
+        filename: z.string().min(1).max(240).refine((name) => !/[/\\]/u.test(name) && [...name].every((char) => char.charCodeAt(0) >= 32)),
+        content: z.string().min(4).max(Math.ceil(MAX_FILE_BYTES / 3) * 4)
+          .regex(/^[A-Za-z0-9+/]+={0,2}$/),
+      }).parse(request.body);
+      const bytes = Buffer.from(input.content, 'base64');
+      if (bytes.toString('base64') !== input.content) throw new HttpError(400, 'Invalid base64 file');
+      let docs: ReturnType<typeof documentChunks>;
+      try {
+        docs = documentChunks(input.filename, bytes, await extractDocument(input.filename, bytes));
+      } catch (error) {
+        request.log.warn({ err: error }, 'file extraction failed');
+        throw new HttpError(422, 'File could not be extracted or exceeded ingestion limits');
+      }
+      const stored = docs.map((doc) => engine.upsert(doc));
+      await engine.flush();
+      return reply.code(201).send({ indexed: stored.length, ids: stored.map((doc) => doc.id) });
     });
 
     // --- Images ---------------------------------------------------------------

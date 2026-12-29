@@ -19,7 +19,9 @@ phrases, strict AND and non-relevance sorting retain existing keyword behavior.
 
 Initial safeguards: 1000 documents, at most 32 embedded passages per document,
 500 candidates per ranking. Candidate totals are bounded, not corpus-wide.
-Embeddings are cached in the in-memory vector index and rebuilt on restart.
+Embeddings are cached in the in-memory vector index. The SQLite backend
+also persists individual embedding vectors in a binary cache. Orama's vector
+index is rebuilt from cached vectors on restart.
 The first query may take substantial time. Do not enable on public production
 without resource and latency testing. Search remains separate from web search.
 
@@ -27,9 +29,9 @@ without resource and latency testing. Search remains separate from web search.
 
 Use a private, loopback-bound instance, not a shared public search engine.
 Set BEACON_PRIVATE_INDEX=true, BEACON_FILE_INGESTION=true, BEACON_ADMIN_TOKEN
-and BEACON_HOST=127.0.0.1. The private flag requires the token on document
-reads, local search, suggestions, stats, answers and universal queries.
-Protect the entire instance at the network or proxy layer as well.
+and BEACON_HOST=127.0.0.1. The private flag requires the token on every route except health checks.
+Use the API/MCP or a trusted proxy that adds authentication; the existing
+browser UI does not yet send admin credentials.
 
 MCP uses BEACON_API_URL for the local instance and BEACON_FILE_ROOT for an
 explicitly authorised input directory. beacon_index_file(path) resolves
@@ -56,7 +58,9 @@ JSON. Upserts and deletes update the document and FTS5 rows in a single
 transaction. WAL and FULL synchronous mode are enabled. Use one writer
 process per database. The in-memory MiniSearch index preserves existing
 keyword behavior; FTS5 BM25 candidate retrieval is available internally.
-Vector persistence is not implemented; vectors are rebuilt on restart.
+Embedding vectors are stored as 384 little-endian float32 values in BLOBs.
+Mutation invalidates the affected document cache. The in-memory Orama index
+is rebuilt on restart using the persisted embeddings.
 
 Cloudflare's container /tmp is ephemeral, including SQLite files there.
 Do not configure this path on production as a substitute for Durable Object
@@ -67,4 +71,5 @@ tests before switching storage.
 
 Install and lock optional packages, test live model inference and each binary
 parser, verify cold start/memory, harden archives, and add the public-facing
-private document UI before a production release. Durable production storage and scalable vector persistence are not included.
+private document UI before a production release. Durable production storage and a disk-backed approximate-nearest-neighbor
+vector index are not included.

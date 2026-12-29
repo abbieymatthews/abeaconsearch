@@ -124,6 +124,14 @@ export class PersistentEngine extends SearchEngine {
     return this.sqlite?.keywordIds(query, limit);
   }
 
+  cachedEmbedding(docId: string, key: string): number[] | undefined {
+    return this.sqlite?.embedding(docId, key);
+  }
+
+  saveEmbedding(docId: string, key: string, vector: number[]): void {
+    this.sqlite?.saveEmbedding(docId, key, vector);
+  }
+
   private async loadJson(): Promise<void> {
     if (!existsSync(this.indexFile)) {
       this.logger?.info({ indexFile: this.indexFile }, 'no existing index; starting empty');

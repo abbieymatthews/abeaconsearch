@@ -19,6 +19,9 @@ describe.skipIf(!supportsSqlite)('SQLite index persistence', () => {
       expect(engine.get('first')?.body).toBe('Water leak');
       engine.upsert({ id: 'second', title: 'Pipe repair', body: 'Water valve', tags: [] });
       expect(engine.sqliteKeywordIds('valve')).toEqual(['second']);
+      const vector = Array.from({ length: 384 }, () => 0.5);
+      engine.saveEmbedding('second', 'test-model', vector);
+      expect(engine.cachedEmbedding('second', 'test-model')).toEqual(vector);
       engine.remove('first');
       await engine.close();
       expect(await readFile(indexFile, 'utf8')).toBe(original);
@@ -26,6 +29,9 @@ describe.skipIf(!supportsSqlite)('SQLite index persistence', () => {
       await engine.load();
       expect(engine.get('first')).toBeUndefined();
       expect(engine.get('second')?.body).toBe('Water valve');
+      expect(engine.cachedEmbedding('second', 'test-model')).toEqual(vector);
+      engine.upsert({ id: 'second', title: 'Updated', body: 'New text', tags: [] });
+      expect(engine.cachedEmbedding('second', 'test-model')).toBeUndefined();
       engine.clear();
       await engine.close();
       engine = new PersistentEngine({ indexFile });

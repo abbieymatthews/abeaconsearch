@@ -392,7 +392,7 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
         throw new HttpError(403, 'Private file ingestion is disabled');
       }
       const input = z.object({
-        filename: z.string().min(1).max(240).refine((name) => !/[/\\\u0000-\u001f]/u.test(name)),
+        filename: z.string().min(1).max(240).refine((name) => !/[/\\]/u.test(name) && [...name].every((char) => char.charCodeAt(0) >= 32)),
         content: z.string().min(4).max(Math.ceil(MAX_FILE_BYTES / 3) * 4)
           .regex(/^[A-Za-z0-9+/]+={0,2}$/),
       }).parse(request.body);

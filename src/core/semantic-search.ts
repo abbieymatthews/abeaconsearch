@@ -6,6 +6,10 @@ import type { SearchHit, SearchQuery, SearchResponse } from './types.js';
 
 export type RetrievalMode = 'keyword' | 'semantic' | 'hybrid';
 type Embed = (text: string) => Promise<number[]>;
+type EmbeddingStore = SearchEngine & {
+  cachedEmbedding?(docId: string, key: string): number[] | undefined;
+  saveEmbedding?(docId: string, key: string, vector: number[]): void;
+};
 type VectorRow = { key: string; docId: string; text: string; embedding: number[] };
 type VectorHit = { document: VectorRow; score: number };
 interface VectorApi {
@@ -80,7 +84,7 @@ export class SemanticSearch {
   private readonly indexed = new Map<string, { hash: string; ids: string[] }>();
 
   constructor(
-    private readonly engine: SearchEngine,
+    private readonly engine: EmbeddingStore,
     private readonly loadModel: () => Promise<Embed> = loadEmbedder,
     private readonly loadVectors: () => Promise<VectorApi> = async () =>
       (await optionalImport('@orama/orama')) as VectorApi,
@@ -135,7 +139,13 @@ export class SemanticSearch {
         const ids: string[] = [];
         for (const [index, text] of chunks.entries()) {
           const key = createHash('sha256').update(JSON.stringify([doc.id, index])).digest('hex');
-          const embedding = await embed(doc.title.slice(0, 160) + '\n' + text);
+          const input = doc.title.slice(0, 160) + '\n' + text;
+          const cacheKey = createHash('sha256').update(MODEL + ':q8:v1:' + input).digest('hex');
+          const cached = this.engine.cachedEmbedding?.(doc.id, cacheKey);
+          const embedding = cached ?? await embed(input);
+          if (!cached && this.engine.get(doc.id) === doc) {
+            this.engine.saveEmbedding?.(doc.id, cacheKey, embedding);
+          }
           ids.push(await api.insert(db, { key, docId: doc.id, text, embedding }));
         }
         this.indexed.set(doc.id, { hash, ids });

@@ -39,10 +39,16 @@ if (!zoneId) {
   process.exit(1);
 }
 
-await cf(`/zones/${zoneId}/settings/browser_cache_ttl`, {
-  method: 'PATCH',
-  body: JSON.stringify({ value: 0 }),
-});
+const settingPath = `/zones/${zoneId}/settings/browser_cache_ttl`;
+const current = await cf(settingPath);
+if (current.result?.value !== 0) {
+  await cf(settingPath, {
+    method: 'PATCH',
+    body: JSON.stringify({ value: 0 }),
+  });
+} else {
+  console.log('Browser cache already respects origin headers; no settings write needed');
+}
 
 const files = htmlCacheUrls();
 await cf(`/zones/${zoneId}/purge_cache`, {

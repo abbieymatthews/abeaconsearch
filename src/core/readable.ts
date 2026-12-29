@@ -1,5 +1,4 @@
 import * as cheerio from 'cheerio';
-import { fetchWithTimeout } from './http.js';
 import { normalizeWhitespace } from './text.js';
 import type { DocumentInput } from './types.js';
 
@@ -20,22 +19,54 @@ export type FetchHtmlResult = { html: string; finalUrl: string } | { error: stri
 export async function fetchHtml(url: string, options: FetchHtmlOptions): Promise<FetchHtmlResult> {
   const { userAgent, timeoutMs, fetchImpl = fetch, signal } = options;
   try {
-    const response = await fetchWithTimeout(url, {
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const response = await fetchImpl(url, {
       headers: { 'user-agent': userAgent, accept: 'text/html,application/xhtml+xml' },
       redirect: 'follow',
-      timeoutMs,
-      fetchImpl,
-      parentSignal: signal,
+      signal: requestSignal,
     });
-    if (!response.ok) return { error: `HTTP ${response.status}` };
+    if (!response.ok) {
+      await response.body?.cancel();
+      return { error: `HTTP ${response.status}` };
+    }
     const contentType = response.headers.get('content-type') ?? '';
-    if (!contentType.includes('html'))
+    if (!contentType.includes('html')) {
+      await response.body?.cancel();
       return { error: `unsupported content-type "${contentType}"` };
-    return { html: await response.text(), finalUrl: response.url || url };
+    }
+    const maxBytes = 5 * 1024 * 1024;
+    if (Number(response.headers.get('content-length')) > maxBytes) {
+      await response.body?.cancel();
+      return { error: 'HTML response exceeds 5 MiB' };
+    }
+    const reader = response.body?.getReader();
+    const decoder = new TextDecoder();
+    let bytes = 0;
+    let html = '';
+    if (reader) {
+      try {
+        for (;;) {
+          requestSignal.throwIfAborted();
+          const { done, value } = await reader.read();
+          if (done) break;
+          bytes += value.byteLength;
+          if (bytes > maxBytes) {
+            await reader.cancel();
+            return { error: 'HTML response exceeds 5 MiB' };
+          }
+          html += decoder.decode(value, { stream: true });
+        }
+        html += decoder.decode();
+      } finally {
+        reader.releaseLock();
+      }
+    }
+    return { html, finalUrl: response.url || url };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const timedOut =
-      (error instanceof Error && error.name === 'AbortError') || /aborted|abort/i.test(message);
+      (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) || /aborted|abort/i.test(message);
     return {
       error: timedOut ? `timed out after ${timeoutMs}ms` : message,
     };
@@ -59,6 +90,8 @@ export function extractReadable(
   // since plenty of real pages — Wikipedia included — nest site nav/language
   // pickers inside their main content column).
   $('script, style, noscript, template, svg, iframe, nav, header, footer, aside').remove();
+  // Remove semantic chrome even on sites that use generic div containers.
+  $('[role="navigation"], [role="banner"], [role="contentinfo"], [role="complementary"], [role="dialog"], [hidden], [aria-hidden="true"], .cookie-banner, .cookie-consent, .breadcrumb, .breadcrumbs, .newsletter-signup').remove();
   // Ensure block-level elements are separated by whitespace in the text dump.
   $('h1, h2, h3, h4, h5, h6, p, li, br, div, section, article, header, footer, tr, td, th').append(
     ' ',
@@ -71,7 +104,8 @@ export function extractReadable(
     url;
 
   const main = $('main').first();
-  const scope = main.length > 0 ? main : $('body');
+  const article = $('article').first();
+  const scope = main.length > 0 ? main : article.length > 0 ? article : $('body');
   const body = normalizeWhitespace(scope.text());
   if (body.length === 0 && title === url) return null;
 

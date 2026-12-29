@@ -1,6 +1,6 @@
 import type { AnswerConfig } from '../config.js';
 import type { Logger } from '../logger.js';
-import { hostIsPrivate } from '../net-guard.js';
+import { guardedFetch, hostIsPrivate } from '../net-guard.js';
 import { extractReadable, fetchHtml } from '../readable.js';
 import { fetchRobots } from '../robots.js';
 import type { RobotsRules } from '../robots.js';
@@ -8,11 +8,13 @@ import { normalizeWhitespace } from '../text.js';
 import type { BeaconDocument, SearchQuery, SearchResponse } from '../types.js';
 import { searchQuerySchema } from '../types.js';
 import { classifyTrust } from './trust.js';
+import { focusSourceText } from './extract.js';
 import type { TrustTier } from './types.js';
 import { evaluateSource, stripLeadingNavList, type SourceEvidence } from './evidence.js';
 import type { WebSearchProvider } from './providers/web-search.js';
 import { fanOutWebSearch, type WebBackend } from '../search/fanout.js';
 import { detectIntent } from '../search/intent.js';
+import { isPrimarySource } from '../search/primary-source.js';
 import {
   assessLocalHit,
   canonicalUrl,
@@ -78,7 +80,7 @@ function sourceFromDocument(
   doc: BeaconDocument,
   deps: GatherDeps,
 ): RetrievedSource | null {
-  const text = stripLeadingNavList(normalizeWhitespace(doc.body)).slice(0, MAX_SOURCE_CHARS);
+  const text = focusSourceText(query, stripLeadingNavList(normalizeWhitespace(doc.body)), MAX_SOURCE_CHARS);
   if (!text) return null;
   const trust = classifyTrust(doc.url, 'index', deps.config.trustedDomains);
   return {
@@ -174,7 +176,9 @@ async function fetchWebPage(
   deps: GatherDeps,
   robotsCache: Map<string, RobotsRules>,
 ): Promise<RetrievedSource | { error: string; url: string }> {
-  const { config, userAgent, fetchImpl, signal } = deps;
+  const { config, userAgent, signal } = deps;
+  const rawFetch = deps.fetchImpl ?? fetch;
+  const fetchImpl = config.allowPrivateHosts ? rawFetch : guardedFetch(rawFetch);
   let parsed: URL;
   try {
     parsed = new URL(result.url);
@@ -212,8 +216,9 @@ async function fetchWebPage(
   if ('error' in fetched) return { error: fetched.error, url: result.url };
 
   const readable = extractReadable(fetched.html, fetched.finalUrl);
-  const text = stripLeadingNavList(normalizeWhitespace(readable?.body ?? '')).slice(
-    0,
+  const text = focusSourceText(
+    query,
+    stripLeadingNavList(normalizeWhitespace(readable?.body ?? '')),
     MAX_SOURCE_CHARS,
   );
   if (!text) return { error: 'no extractable content', url: result.url };
@@ -293,7 +298,9 @@ export async function gatherSources(query: string, deps: GatherDeps): Promise<Ga
           warnings.push(`${attempt.label} failed: ${attempt.detail}`);
         }
       }
-      const results = fan.results;
+      const results = [...fan.results].sort(
+        (a, b) => Number(isPrimarySource(query, b.url)) - Number(isPrimarySource(query, a.url)),
+      );
       const robotsCache = new Map<string, RobotsRules>();
       const settled = await Promise.all(
         results.slice(0, requested).map((r) => fetchWebPage(query, r, deps, robotsCache)),
@@ -338,7 +345,12 @@ export async function gatherSources(query: string, deps: GatherDeps): Promise<Ga
   });
 
   const combined = [...indexSources, ...webSources]
-    .sort((a, b) => TRUST_ORDER[a.trust] - TRUST_ORDER[b.trust])
+    .sort((a, b) =>
+      Number(b.usableForAnswer) - Number(a.usableForAnswer) ||
+      Number(isPrimarySource(query, b.url)) - Number(isPrimarySource(query, a.url)) ||
+      TRUST_ORDER[a.trust] - TRUST_ORDER[b.trust] ||
+      b.relevanceScore - a.relevanceScore,
+    )
     .slice(0, config.maxSources)
     .map((source, i) => ({ ...source, id: i + 1 }));
 

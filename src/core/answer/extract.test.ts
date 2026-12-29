@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { selectGroundedClaims, splitSentences, weaveExtractive } from './extract.js';
+import { focusSourceText, passageSupportsClaim, selectGroundedClaims, splitSentences, weaveExtractive } from './extract.js';
 import type { RetrievedSource } from './retrieval.js';
 
 function source(
@@ -35,6 +35,16 @@ describe('splitSentences', () => {
 });
 
 describe('selectGroundedClaims', () => {
+  it('rejects promotional and navigation text even when query terms match', () => {
+    const claims = selectGroundedClaims('HTTP 429 and 503', [
+      source({
+        id: 1,
+        text: 'HTTP 429 and 503: Log in Sign Up. HTTP 429 means too many requests.',
+      }),
+    ]);
+    expect(claims.map((claim) => claim.text)).toEqual(['HTTP 429 means too many requests.']);
+  });
+
   it('picks the sentences that best match the query and ties them to their source', () => {
     const sources = [
       source({
@@ -62,4 +72,29 @@ describe('weaveExtractive', () => {
   it('returns an empty string when there are no claims', () => {
     expect(weaveExtractive([])).toBe('');
   });
+});
+
+describe('passageSupportsClaim', () => {
+  it('rejects changed numbers and negated evidence', () => {
+    expect(passageSupportsClaim('HTTP 503 means service unavailable.', 'HTTP 429 means service unavailable.')).toBe(false);
+    expect(passageSupportsClaim('The server supports HTTP 503 responses.', 'The server does not support HTTP 503 responses.')).toBe(false);
+    expect(passageSupportsClaim('HTTP 503 means service unavailable.', 'HTTP 503 means service unavailable.')).toBe(true);
+  });
+
+  it('does not combine unrelated passages to validate one claim', () => {
+    expect(passageSupportsClaim('The server returns HTTP 503 during maintenance.', 'The server returns HTTP 200. Maintenance happens on Fridays. HTTP 503 is discussed elsewhere.')).toBe(false);
+  });
+});
+
+it('retrieves relevant passages beyond the initial source window', () => {
+  const text = 'This paragraph is unrelated introductory material. '.repeat(200) +
+    'HTTP 429 means too many requests. HTTP 503 means service unavailable.';
+  const result = focusSourceText('Compare HTTP 429 and 503', text, 160);
+  expect(result).toContain('HTTP 429 means too many requests.');
+  expect(result).toContain('HTTP 503 means service unavailable.');
+  expect(result.length).toBeLessThanOrEqual(160);
+});
+it('accepts adjacent pronoun references without merging unrelated facts', () => {
+  expect(passageSupportsClaim('Penguins live in the Southern Hemisphere.', 'Penguins are flightless birds. They live almost exclusively in the Southern Hemisphere, especially around Antarctica.')).toBe(true);
+  expect(passageSupportsClaim('Penguins live in the Southern Hemisphere.', 'Penguins are flightless birds. Seals live in the Southern Hemisphere.')).toBe(false);
 });

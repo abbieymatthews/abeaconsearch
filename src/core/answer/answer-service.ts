@@ -7,6 +7,7 @@ import { computeConfidence } from './confidence.js';
 import { clusterCandidates, looksLikeIdentityQuery, type EntityCandidate } from './evidence.js';
 import {
   queryKeywords,
+  passageSupportsClaim,
   scoreSentence,
   selectGroundedClaims,
   splitSentences,
@@ -784,23 +785,16 @@ export class AnswerService {
       const uniqueIds = [...new Set(ids)];
       const text = normalizeWhitespace(raw.replace(/\s*\[\d+\]/g, '')).trim();
 
-      let supported = false;
-      if (uniqueIds.length > 0) {
-        const citedTokens = new Set(
-          uniqueIds.flatMap((id) => contentTokens(byId.get(id)?.text ?? '')),
-        );
-        const sentenceTokens = contentTokens(text);
-        const shared = sentenceTokens.filter((t) => citedTokens.has(t)).length;
-        supported =
-          sentenceTokens.length === 0
-            ? false
-            : shared >= 4 || shared / sentenceTokens.length >= 0.4;
-      }
+      const supportingIds = uniqueIds.filter((id) => {
+        const source = byId.get(id);
+        return source?.usableForAnswer === true && passageSupportsClaim(text, source.text);
+      });
+      const supported = supportingIds.length > 0;
 
-      const cited = uniqueIds.map((id) => `[${id}]`).join('');
+      const cited = supportingIds.map((id) => `[${id}]`).join('');
       return {
         text: cited ? `${text} ${cited}` : text,
-        sourceIds: uniqueIds,
+        sourceIds: supportingIds,
         supported,
       };
     });

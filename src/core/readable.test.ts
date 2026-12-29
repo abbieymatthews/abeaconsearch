@@ -70,3 +70,19 @@ describe('fetchHtml', () => {
     expect('error' in res && res.error).toBe('HTTP 503');
   });
 });
+
+it('prefers article content and removes non-semantic navigation and cookie banners', () => {
+  const doc = extractReadable(
+    '<body><div role="navigation">Menu</div><article><div class="cookie-banner">Accept all cookies</div><p>HTTP 503 means service unavailable.</p></article><div>Unrelated sidebar</div></body>',
+    'https://example.test/page',
+  );
+  expect(doc?.body).toBe('HTTP 503 means service unavailable.');
+});
+
+it('rejects oversized HTML before reading the response', async () => {
+  const fetchImpl = vi.fn(async () => new Response('large', {
+    headers: { 'content-type': 'text/html', 'content-length': '6000000' },
+  }));
+  const result = await fetchHtml('https://x.test/', { userAgent: 'b', timeoutMs: 100, fetchImpl });
+  expect(result).toEqual({ error: 'HTML response exceeds 5 MiB' });
+});

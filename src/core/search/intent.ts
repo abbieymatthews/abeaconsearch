@@ -1,6 +1,7 @@
 import { isIP } from 'node:net';
 import { CALCULATION_RE, DOMAIN_RE, NETWORK_QUERY_RE, PLATE_RE } from '../query-patterns.js';
 import { isFunctionWord } from './relevance.js';
+import { primarySourceHosts, primarySubject } from './primary-source.js';
 import type { InvestigationOptions, SearchAction, SearchIntent } from './types.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -329,6 +330,12 @@ export function queryVariants(
     // Single-attempt archive providers only see the first variant.
     const subject = lookupSubject(plain);
     if (subject) push(subject);
+    // Try a focused official-source query before broad search can fill the
+    // provider quota with secondary pages.
+    const primaryHosts = primarySourceHosts(plain).slice(0, 2);
+    for (const host of primaryHosts) {
+      push(`${primarySubject(plain)} site:${host}`);
+    }
     push(plain);
     const expansion = subject ? null : intentExpansion(plain, intent);
     if (expansion) push(expansion);

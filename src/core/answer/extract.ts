@@ -75,8 +75,50 @@ export function splitSentences(text: string): string[] {
  * query terms it covers, a small bonus for repeated hits, the source's trust
  * weight, and a penalty for sentences too short or too long to be useful.
  */
+export function isEvidenceBoilerplate(text: string): boolean {
+  // Require a clear UI/promotion signal, not just a word like "login" which
+  // may itself be the subject of legitimate technical documentation.
+  return /\b(?:log in\s+sign up|sign in\s+sign up|back to top|check your website now|start for free|accept all cookies|more_vert|table of contents|skip to main content)\b/i.test(text);
+}
+
+/** Conservative lexical support, not semantic entailment. Require one usable
+ * passage, preserve numbers and reject obvious polarity mismatches. */
+export function passageSupportsClaim(claim: string, sourceText: string): boolean {
+  if (isEvidenceBoilerplate(claim)) return false;
+  const clean = normalizeWhitespace(claim).replace(/[.!?]+$/, '').toLowerCase();
+  if (!clean) return false;
+  const terms = [...new Set(tokenize(clean).filter((t) => !STOPWORDS.has(t)))];
+  if (terms.length === 0) return false;
+  const numbers = clean.match(/\b\d+(?:[.,]\d+)*\b/g) ?? [];
+  const passages = splitSentences(sourceText);
+  for (const [index, passage] of passages.entries()) {
+    if (isEvidenceBoilerplate(passage)) continue;
+    const normalized = normalizeWhitespace(passage).toLowerCase();
+    if (normalized.replace(/[.!?]+$/, '') === clean) return true;
+    if (NEGATION_RE.test(claim) !== NEGATION_RE.test(passage)) continue;
+    const passageNumbers = new Set(normalized.match(/\b\d+(?:[.,]\d+)*\b/g) ?? []);
+    if (numbers.some((n) => !passageNumbers.has(n))) continue;
+    const tokens = new Set(tokenize(normalized));
+    const missing = terms.filter((term) => !tokens.has(term));
+    if (terms.length >= 3 && (terms.length - missing.length) / terms.length >= 0.8) {
+      return true;
+    }
+    // Conservative adjacent-sentence coreference: "Penguins ... They live ..."
+    // The only omitted term must be the named subject, not a missing fact.
+    if (
+      terms.length >= 4 && missing.length === 1 && missing[0] === terms[0] &&
+      /^(?:they|it|he|she)\b/i.test(passage) &&
+      tokenize(passages[index - 1] ?? '')[0] === terms[0]
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function scoreSentence(sentence: string, queryTerms: string[], weight: number): number {
   if (queryTerms.length === 0) return 0;
+  if (isEvidenceBoilerplate(sentence)) return 0;
   const tokens = tokenize(sentence);
   if (tokens.length === 0) return 0;
   const tokenSet = new Set(tokens);
@@ -97,6 +139,42 @@ export function scoreSentence(sentence: string, queryTerms: string[], weight: nu
   const lengthPenalty = len < 30 ? 0.4 : len > 320 ? 0.6 : 1;
 
   return (coverage * 2 + Math.min(hits, 6) * 0.08) * weight * lengthPenalty;
+}
+
+/** Prefer relevant passages to a blind prefix truncation of a long document.
+ * Keep complete sentences in source order; never fabricate or splice claims. */
+export function focusSourceText(query: string, sourceText: string, maxChars: number): string {
+  const clean = normalizeWhitespace(sourceText);
+  if (clean.length <= maxChars) return clean;
+  const terms = queryKeywords(query);
+  const sentences = splitSentences(clean);
+  const ranked = sentences.map((text, index) => ({
+    text, index, score: scoreSentence(text, terms, 1),
+  })).filter((part) => part.score > 0 && part.text.length <= maxChars)
+    .sort((a, b) => b.score - a.score || a.index - b.index);
+  const selected = new Set<number>();
+  let remaining = maxChars;
+  const include = (index: number) => {
+    const text = sentences[index];
+    if (!text || selected.has(index) || isEvidenceBoilerplate(text) || text.length + 1 > remaining) return;
+    selected.add(index);
+    remaining -= text.length + 1;
+  };
+  // Reserve some space for each explicit numeric subject rather than letting
+  // a long standards document's first topic dominate the source window.
+  const numbers = terms.filter((term) => /^\d{2,}$/.test(term));
+  for (const number of numbers) {
+    const candidate = ranked.find((part) => tokenize(part.text).includes(number));
+    if (candidate) include(candidate.index);
+  }
+  for (const part of ranked) include(part.index);
+  // Retain nearby context for interpretation of pronouns and abbreviations.
+  for (const index of [...selected]) {
+    include(index - 1);
+    include(index + 1);
+  }
+  if (selected.size === 0) return clean.slice(0, maxChars);
+  return [...selected].sort((a, b) => a - b).map((index) => sentences[index]).join(' ');
 }
 
 const NEGATION_RE =

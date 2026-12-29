@@ -1,6 +1,6 @@
 import * as cheerio from 'cheerio';
 import type { Logger } from './logger.js';
-import { hostIsPrivate } from './net-guard.js';
+import { guardedFetch, hostIsPrivate } from './net-guard.js';
 import { extractReadable, fetchHtml } from './readable.js';
 import { fetchRobots, RobotsRules } from './robots.js';
 import type { DocumentInput } from './types.js';
@@ -64,7 +64,8 @@ function collectLinks($: cheerio.CheerioAPI, baseUrl: string): string[] {
  * Honours robots.txt (for the configured user agent) unless disabled.
  */
 export async function crawl(options: CrawlOptions, deps: CrawlDeps = {}): Promise<CrawlResult> {
-  const fetchImpl = deps.fetchImpl ?? fetch;
+  const rawFetch = deps.fetchImpl ?? fetch;
+  const fetchImpl = options.allowPrivateHosts ? rawFetch : guardedFetch(rawFetch);
   const logger = deps.logger;
   const respectRobots = options.respectRobots !== false; // default: honour robots.txt
   const start = new URL(options.url);

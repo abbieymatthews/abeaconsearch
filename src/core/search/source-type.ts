@@ -140,7 +140,7 @@ export function classifySourceType(input: {
     try {
       const path = new URL(input.url).pathname;
       const officialInstitution = /(?:\.gov(?:\.[a-z]{2})?|\.edu(?:\.[a-z]{2})?|\.ac\.uk)$/.test(host);
-      archiveRecord = /(?:^|[\/:_-]|\$002f|%2f)archives_series(?:$|[\/:._-]|\$002f|%2f)/i.test(path) ||
+      archiveRecord = /(?:^|[/:_-]|\$002f|%2f)archives_series(?:$|[/:._-]|\$002f|%2f)/i.test(path) ||
         (officialInstitution && /\/(?:[a-z]+-)?archives?(?:\/|$)/i.test(path));
     } catch {
       // Unknown or malformed URLs provide no archival evidence.

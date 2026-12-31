@@ -22,6 +22,8 @@ jobs:
         with:
           node-version: 22.x
       - run: npm ci
+      - name: Lint before deploying
+        run: npm run lint
       - name: Gate deployment on retrieval regression tests
         run: npm test -- src/core/search src/core/answer/providers/deep-web.test.ts
       - name: Type-check server and client

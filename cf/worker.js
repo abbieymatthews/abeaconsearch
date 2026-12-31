@@ -18,11 +18,11 @@ const READY_ATTEMPTS = 300;
 const READY_INTERVAL_MS = 200;
 
 /**
- * Keep the existing Durable Object identity; compare the actual deployed
- * image digest so every image update replaces a running stale container.
- * Bump the configuration revision only for environment-only changes.
+ * Production stamps a unique container identity and revision per Git commit.
+ * A warm Durable Object from an older Worker version cannot serve the new release.
+ * The old container becomes idle and shuts down; QUERY_BUFFER keeps its stable identity.
  */
-const CONTAINER_NAMESPACE = 'primary-2026-12-25.4';
+const CONTAINER_NAMESPACE = 'primary-development';
 const CONTAINER_REVISION = 'development';
 
 function revisionFor(container) {

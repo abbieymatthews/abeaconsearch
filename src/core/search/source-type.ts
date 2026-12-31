@@ -133,6 +133,19 @@ export function classifySourceType(input: {
 }): SourceType {
   const host = hostnameOf(input.url, input.domain);
   const provider = (input.provider ?? '').toLowerCase();
+  // Archival catalogue records may live on government or hosted library systems.
+  // Match an actual collection path/record identifier rather than the word in the title.
+  let archiveRecord = false;
+  if (input.url && host) {
+    try {
+      const path = new URL(input.url).pathname;
+      const officialInstitution = /(?:\.gov(?:\.[a-z]{2})?|\.edu(?:\.[a-z]{2})?|\.ac\.uk)$/.test(host);
+      archiveRecord = /(?:^|[\/:_-]|\$002f|%2f)archives_series(?:$|[\/:._-]|\$002f|%2f)/i.test(path) ||
+        (officialInstitution && /\/(?:[a-z]+-)?archives?(?:\/|$)/i.test(path));
+    } catch {
+      // Unknown or malformed URLs provide no archival evidence.
+    }
+  }
 
   if (
     provider.includes('hacker news') ||
@@ -142,6 +155,7 @@ export function classifySourceType(input: {
     return 'forum';
   }
   if (
+    archiveRecord ||
     provider.includes('wayback') ||
     provider.includes('common crawl') ||
     provider.includes('internet archive') ||

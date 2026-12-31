@@ -167,3 +167,9 @@ describe('rerankHits', () => {
     ]);
   });
 });
+
+it('recognizes official archive collection paths and hosted catalog records', () => {
+  expect(classifySourceType({ url: 'https://libraries.example.gov.au/state-archives/guides-to-records' })).toBe('archive');
+  expect(classifySourceType({ url: 'https://library.catalogue.example/search/detailnonmodal/ent:$002fARCHIVES_SERIES$002f0/one' })).toBe('archive');
+  expect(classifySourceType({ url: 'https://libraries.example.gov.au/opening-hours' })).toBe('official');
+});

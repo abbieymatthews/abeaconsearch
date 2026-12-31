@@ -282,8 +282,9 @@ async function runTieredWebSearch(options: {
   attempts: SearchDiagnostic[];
   queriesTried: string[];
 }> {
-  const fast = options.backends.filter((backend) => backendTier(backend) === 'fast');
-  const deep = options.backends.filter((backend) => backendTier(backend) === 'deep');
+  const entityQuery = /^[\p{L}\p{N}-]{2,80}$/u.test(options.query.trim()) || options.intent === 'navigation';
+  const fast = options.backends.filter((backend) => backendTier(backend) === 'fast' || (entityQuery && backend.id === 'wikidata'));
+  const deep = options.backends.filter((backend) => backendTier(backend) === 'deep' && !(entityQuery && backend.id === 'wikidata'));
   const longtail = options.backends.filter((backend) => backendTier(backend) === 'longtail');
   const sourceNeedsLongtail = options.sourceType === 'archive' || options.sourceType === 'forum' || options.sourceType === 'blog';
   const deepMode = options.mode === 'deep' || sourceNeedsLongtail || wantsLongtailSources(options.query, options.intent);

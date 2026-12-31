@@ -407,9 +407,11 @@ export class WikidataProvider implements WebSearchProvider {
 
   async search(query: string, limit: number, signal?: AbortSignal): Promise<WebResult[]> {
     const capped = Math.min(Math.max(limit, 1), 20);
+    const subject = query.trim().replace(/^"|"$/g, '').replace(/\s+(?:official website|official site|homepage)$/i, '').trim();
+    const navigation = /^[\p{L}\p{N}-]{2,80}$/u.test(subject) || subject !== query.trim();
     const url =
       'https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&language=en' +
-      `&uselang=en&type=item&limit=${capped}&search=${encodeURIComponent(query)}`;
+      `&uselang=en&type=item&limit=${capped}&search=${encodeURIComponent(navigation ? subject : query)}`;
     const body = await getJson<{
       search?: Array<{
         id?: string;
@@ -417,10 +419,11 @@ export class WikidataProvider implements WebSearchProvider {
         description?: string;
         url?: string;
         concepturi?: string;
+        match?: { text?: string };
       }>;
     }>(url, this.config, signal);
 
-    return (body.search ?? [])
+    const hits = (body.search ?? [])
       .map((item) => {
         const title = item.label || item.id;
         const url =
@@ -430,8 +433,40 @@ export class WikidataProvider implements WebSearchProvider {
         if (!title || !url) return null;
         return webHit(title, url, clip(item.description), { language: 'en' });
       })
-      .filter((hit): hit is WebResult => hit !== null)
-      .slice(0, limit);
+      .filter((hit): hit is WebResult => hit !== null);
+    if (navigation) {
+      const exact = (body.search ?? []).find((item) =>
+        /^Q\d+$/.test(item.id ?? '') &&
+        [item.label, item.match?.text].some((name) => name?.toLowerCase() === subject.toLowerCase()),
+      );
+      if (exact?.id) {
+        try {
+          const data = await getJson<{
+            entities?: Record<string, { claims?: { P856?: Array<{ rank?: string; mainsnak?: { datavalue?: { value?: string } } }> } }>;
+          }>(
+            'https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=claims&ids=' + exact.id,
+            this.config,
+            signal,
+          );
+          const claims = data.entities?.[exact.id]?.claims?.P856 ?? [];
+          const site = [...claims].filter((claim) => claim.rank !== 'deprecated')
+            .sort((a, b) => Number(b.rank === 'preferred') - Number(a.rank === 'preferred'))
+            .map((claim) => asHttpUrl(claim.mainsnak?.datavalue?.value))
+            .find((value): value is string => Boolean(value));
+          if (site) {
+            hits.unshift({
+              title: subject,
+              url: site,
+              snippet: `${subject} official website listed by Wikidata (${exact.id}). ${exact.description ?? ''}`.trim(),
+              language: 'en',
+            });
+          }
+        } catch {
+          // A secondary entity lookup must not discard the original search results.
+        }
+      }
+    }
+    return hits.slice(0, limit);
   }
 }
 

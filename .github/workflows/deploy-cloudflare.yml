@@ -23,7 +23,7 @@ jobs:
           node-version: 22.x
       - run: npm ci
       - name: Gate deployment on retrieval regression tests
-        run: npm test -- src/core/search
+        run: npm test -- src/core/search src/core/answer/providers/deep-web.test.ts
       - name: Type-check server and client
         run: npm run typecheck
       - name: Stamp unique Worker and container build revision

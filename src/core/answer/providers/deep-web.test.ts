@@ -370,3 +370,18 @@ describe('deep keyless providers', () => {
     ]);
   });
 });
+
+it('retrieves an exact entity official website from Wikidata without guessing a domain', async () => {
+  let calls = 0;
+  const fetchImpl = vi.fn(async () => {
+    calls++;
+    return calls === 1
+      ? jsonResponse({ search: [{ id: 'Q123', label: 'Example Agency', match: { text: 'EXA' }, description: 'Research institute' }] })
+      : jsonResponse({ entities: { Q123: { claims: { P856: [
+        { rank: 'deprecated', mainsnak: { datavalue: { value: 'https://old.example/' } } },
+        { rank: 'preferred', mainsnak: { datavalue: { value: 'https://exa.example/' } } },
+      ] } } } });
+  });
+  const hits = await new WikidataProvider({ timeoutMs: 2000, fetchImpl }).search('EXA', 5);
+  expect(hits[0]).toMatchObject({ title: 'EXA', url: 'https://exa.example/', snippet: expect.stringContaining('official website listed by Wikidata') });
+});

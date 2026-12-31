@@ -117,7 +117,7 @@ export function rerankHits(
     const domain = item.domain ?? item.hit.domain;
     const primary = isPrimarySource(query, item.hit.url);
     // A brand/organisation homepage should not lose to papers mentioning its name.
-    const name = query.trim().toLowerCase();
+    const name = query.trim().toLowerCase().replace(/\s+(?:official website|official site|homepage)$/, '');
     if (/^[a-z0-9-]{2,40}$/.test(name) && item.hit.url && tokenize(item.plainTitle).includes(name)) {
       try {
         const url = new URL(item.hit.url);

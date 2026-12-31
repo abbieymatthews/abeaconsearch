@@ -1,5 +1,5 @@
 import { STOPWORDS } from '../stopwords.js';
-import { isPrimarySource, primarySubject } from './primary-source.js';
+import { isPrimarySource, primarySourceHosts, primarySubject } from './primary-source.js';
 import type { BeaconDocument } from '../types.js';
 import { tokenize } from '../text.js';
 import type { SearchIntent } from './types.js';
@@ -271,7 +271,8 @@ export function webHitIsRelevant(
     originalTokens.every((term, i) => term === variantTokens[i]);
   // A shortened variant cannot on its own prove relevance to a long query.
   if (!same && covers(variantTokens) >= 1 && (originalTokens.length < 5 || originalTokens.every((term) => variantTokens.includes(term)))) return true;
-  if (descriptiveMatch(original, title, snippet ?? '')) return true;
+  // Do not relax a known first-party documentation request to an unrelated publisher.
+  if ((primarySourceHosts(original).length === 0 || isPrimarySource(original, url)) && descriptiveMatch(original, title, snippet ?? '')) return true;
 
   // Technical manuals often put the manufacturer in a directory (e.g.
   // /DEC/lk201.html). Require the model in the title and every other

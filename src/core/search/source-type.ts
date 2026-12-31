@@ -34,6 +34,9 @@ const ARCHIVE_HOSTS = [
   'openlibrary.org',
   'gutenberg.org',
   'loc.gov',
+  'naa.gov.au',
+  'nationalarchives.gov.uk',
+  'archives.gov',
 ];
 
 const NEWS_HOSTS = [
@@ -142,6 +145,8 @@ export function classifySourceType(input: {
     provider.includes('wayback') ||
     provider.includes('common crawl') ||
     provider.includes('internet archive') ||
+    provider.includes('open library') ||
+    provider.includes('library of congress') ||
     (host && ARCHIVE_HOSTS.some((h) => hostMatches(host, h)))
   ) {
     return 'archive';
@@ -152,7 +157,6 @@ export function classifySourceType(input: {
     provider.includes('arxiv') ||
     provider.includes('europe pmc') ||
     provider.includes('doaj') ||
-    provider.includes('library of congress') ||
     (host && ACADEMIC_HOSTS.some((h) => hostMatches(host, h))) ||
     (host && (host.endsWith('.edu') || host.endsWith('.ac.uk') || host.endsWith('.edu.au')))
   ) {

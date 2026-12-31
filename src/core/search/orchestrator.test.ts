@@ -1007,3 +1007,23 @@ describe('runUniversalSearch', () => {
     ).toBe(true);
   });
 });
+
+
+it('runs relevant source tiers when a source-type filter is set even if the fast tier has hits', async () => {
+  const query = 'historic records';
+  const result = await runUniversalSearch({
+    query,
+    search: { ...searchQuery(query), sourceType: 'archive' },
+    engine: new SearchEngine(),
+    config,
+    backends: [
+      backend('fast-filter-test', async () => [
+        { title: 'Historic records', url: 'https://example.org/records' },
+      ]),
+      backend('archive-filter-test', async () => [
+        { title: 'Historic records', url: 'https://archive.org/details/historic-records' },
+      ], 'archive-filter-test', 'longtail'),
+    ],
+  });
+  expect(result.results.map((hit) => hit.url)).toEqual(['https://archive.org/details/historic-records']);
+});

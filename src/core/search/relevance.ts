@@ -222,6 +222,22 @@ export function scoreMatch(query: string, title: string, text: string, helpFacto
   return Number((score * helpFactor).toFixed(4));
 }
 
+/** Long descriptive searches need evidence of the subject, not every modifier. */
+function descriptiveMatch(original: string, title: string, snippet: string): boolean {
+  const terms = significantTokens(original);
+  if (terms.length < 5 || /["“”]/.test(original)) return false;
+  const titleTerms = tokenize(title);
+  const hay = [...titleTerms, ...tokenize(snippet)];
+  // Numbers, model identifiers and acronyms are high-specificity anchors.
+  if (terms.some((term) => /\d/.test(term) && !hay.includes(term))) return false;
+  const acronyms = [...new Set(original.match(/\b[A-Z]{2,}[A-Z0-9]*\b/g) ?? [])].map((term) => term.toLowerCase());
+  if (/[a-z]/.test(original) && acronyms.length > 0 && !acronyms.some((term) => hay.includes(term))) return false;
+  const exact = terms.filter((term) => hay.includes(term)).length;
+  const strong = terms.filter((term) => tokenMatch(term, hay) >= 0.7).length;
+  const titleMatches = terms.filter((term) => tokenMatch(term, titleTerms) >= 0.7).length;
+  return exact >= 3 && strong >= Math.max(3, Math.ceil(terms.length * 0.5)) && titleMatches >= 2;
+}
+
 export function webHitIsRelevant(
   original: string,
   variant: string,
@@ -229,6 +245,11 @@ export function webHitIsRelevant(
   snippet: string | undefined,
   url?: string,
 ): boolean {
+  // An explicitly quoted phrase must be present in the visible evidence.
+  for (const match of original.matchAll(/"([^"]+)"|“([^”]+)”/g)) {
+    const phrase = tokenize(match[1] ?? match[2] ?? '');
+    if (!containsPhrase(phrase, tokenize(title)) && !containsPhrase(phrase, tokenize(snippet ?? ''))) return false;
+  }
   const hay = `${title} ${snippet ?? ''}`.toLowerCase();
   const hayTokens = tokenize(hay);
   const covers = (tokens: string[]) => {
@@ -248,7 +269,9 @@ export function webHitIsRelevant(
   const same =
     originalTokens.length === variantTokens.length &&
     originalTokens.every((term, i) => term === variantTokens[i]);
-  if (!same && covers(variantTokens) >= 1) return true;
+  // A shortened variant cannot on its own prove relevance to a long query.
+  if (!same && covers(variantTokens) >= 1 && (originalTokens.length < 5 || originalTokens.every((term) => variantTokens.includes(term)))) return true;
+  if (descriptiveMatch(original, title, snippet ?? '')) return true;
 
   // Technical manuals often put the manufacturer in a directory (e.g.
   // /DEC/lk201.html). Require the model in the title and every other

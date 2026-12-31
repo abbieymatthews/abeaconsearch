@@ -265,6 +265,25 @@ function intentExpansion(plain: string, intent: SearchIntent): string | null {
   }
 }
 
+/** A bounded keyword rewrite for verbose requests; keep identifiers and dates. */
+export function compactQuery(raw: string): string | null {
+  if (quotedPhrases(raw).length > 0) return null;
+  const words = raw.match(/[\p{L}\p{N}]+(?:[-'][\p{L}\p{N}]+)*/gu) ?? [];
+  const fillers = /^(?:find|show|explain|tell|give|list|please|information|details|sources|research|original|digitised|digitized|discovery|developers)$/i;
+  const seen = new Set<string>();
+  const content = words.filter((word) => {
+    const lower = word.toLowerCase();
+    if (seen.has(lower) || isFunctionWord(lower) || fillers.test(word)) return false;
+    seen.add(lower);
+    return true;
+  });
+  if (words.length < 6 || content.length < 3) return null;
+  const anchors = content.filter((word) => /\d|^[A-Z]{2,}[A-Za-z0-9]*$/.test(word));
+  const selected = new Set([...anchors, ...content.filter((word) => !anchors.includes(word)).slice(0, Math.max(0, 6 - anchors.length))]);
+  const focused = content.filter((word) => selected.has(word)).join(' ');
+  return focused.toLowerCase() !== raw.trim().toLowerCase() ? focused : null;
+}
+
 /**
  * Progressive query plan.
  * Person/company: exact quoted name → normalized name → reordered name → spelling variant.
@@ -339,6 +358,8 @@ export function queryVariants(
     push(plain);
     const expansion = subject ? null : intentExpansion(plain, intent);
     if (expansion) push(expansion);
+    const compact = compactQuery(raw);
+    if (compact) push(compact);
     if (plain.split(/\s+/).length > 1) push(`"${plain}"`);
     const spelled = spellingVariant(plain);
     if (spelled) push(spelled);
@@ -389,8 +410,9 @@ export function buildQueryRewrites(query: string, intent: SearchIntent): string[
   };
 
   const words = plain.split(/\s+/).filter(Boolean);
+  const compact = compactQuery(query);
+  if (compact) push(compact);
   if (words.length > 2) push(words.slice(0, 2).join(' '));
-  if (words.length > 1) push(words[0] ?? plain);
   if (words.length > 1) push(`"${plain}"`);
   const broader = intent === 'person' || intent === 'company' ? reorderedName(plain) : null;
   if (broader) push(broader);

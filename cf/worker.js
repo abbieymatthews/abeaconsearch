@@ -23,7 +23,7 @@ const READY_INTERVAL_MS = 200;
  * Bump the configuration revision only for environment-only changes.
  */
 const CONTAINER_NAMESPACE = 'primary-2026-12-25.4';
-const CONTAINER_REVISION = '2026-12-29.1';
+const CONTAINER_REVISION = 'development';
 
 function revisionFor(container) {
   return `${CONTAINER_REVISION}:${container.images.base}`;

@@ -1,3 +1,4 @@
+import { BUILD_REVISION } from '../core/build-revision.js';
 import { isIP } from 'node:net';
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
@@ -90,6 +91,7 @@ export function healthPayload(
   const persistError = ctx.engine.lastPersistError;
   return {
     status: persistError ? ('degraded' as const) : ('ok' as const),
+    buildRevision: BUILD_REVISION,
     documents: ctx.engine.size,
     indexEmpty: ctx.engine.size === 0,
     uptimeSeconds: Math.round(process.uptime()),

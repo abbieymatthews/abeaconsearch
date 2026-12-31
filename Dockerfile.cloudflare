@@ -15,7 +15,7 @@ RUN npm run build
 
 FROM node:22-alpine AS runtime
 
-LABEL org.opencontainers.image.revision="2026-12-03-env-refresh"
+LABEL org.opencontainers.image.revision="development"
 
 ENV NODE_ENV=production \
     BEACON_HOST=0.0.0.0 \

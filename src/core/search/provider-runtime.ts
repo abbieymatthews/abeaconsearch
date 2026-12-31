@@ -179,6 +179,7 @@ interface CachedValue {
 }
 
 const CACHE_TTL_MS = 60_000;
+const CACHE_MAX_ENTRIES = 1000;
 const RETRY_LIMIT = 1;
 const breakers = new Map<string, CircuitBreaker>();
 const buckets = new Map<string, TokenBucket>();
@@ -296,6 +297,22 @@ export function resetProviderRuntime(): void {
   health.clear();
 }
 
+/** Enforce the caller's deadline even if a provider ignores AbortSignal. */
+async function abortableCall<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return fn();
+  if (signal.aborted) throw new ProviderError('aborted', { kind: 'budget', retryable: false });
+  let onAbort: (() => void) | undefined;
+  try {
+    const cancelled = new Promise<never>((_resolve, reject) => {
+      onAbort = () => reject(new ProviderError('aborted', { kind: 'budget', retryable: false }));
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    return await Promise.race([Promise.resolve().then(fn), cancelled]);
+  } finally {
+    if (onAbort) signal.removeEventListener('abort', onAbort);
+  }
+}
+
 export interface ResilientOptions {
   signal?: AbortSignal;
   /** Cache key within the provider (usually query + limit). */
@@ -314,6 +331,13 @@ export async function runResilient<T>(
   fn: () => Promise<T>,
   options: ResilientOptions,
 ): Promise<T> {
+  if (options.signal?.aborted) throw new ProviderError('aborted', { kind: 'budget', retryable: false });
+  const cacheKey = `${providerId}:${options.key}`;
+  if (options.cache !== false) {
+    const hit = cache.get(cacheKey);
+    if (hit && hit.expires > Date.now()) return hit.value as T;
+    if (hit) cache.delete(cacheKey);
+  }
   const breaker = breakerFor(providerId);
   if (breaker.isOpen()) {
     throw new ProviderError(`${providerId} is temporarily disabled`, {
@@ -322,34 +346,32 @@ export async function runResilient<T>(
     });
   }
 
-  const cacheKey = `${providerId}:${options.key}`;
-  if (options.cache !== false) {
-    const hit = cache.get(cacheKey);
-    if (hit && hit.expires > Date.now()) return hit.value as T;
-  }
-
-  await bucketFor(providerId).take(options.signal);
-
   let attempt = 0;
   for (;;) {
+    await bucketFor(providerId).take(options.signal);
     if (options.signal?.aborted) {
       throw new ProviderError('aborted', { kind: 'budget', retryable: false });
     }
     const attemptStartedAt = performance.now();
     try {
-      const value = await fn();
+      const value = await abortableCall(fn, options.signal);
       recordSuccess(providerId, performance.now() - attemptStartedAt);
       breaker.recordSuccess();
       // Do not cache emptiness: a re-run (especially ?web=force) should retry a
       // source that found nothing rather than replay the blank answer for a minute.
-      if (!(Array.isArray(value) && value.length === 0)) {
+      if (options.cache !== false && !(Array.isArray(value) && value.length === 0)) {
+        if (cache.size >= CACHE_MAX_ENTRIES) {
+          for (const [key, entry] of cache) if (entry.expires <= Date.now()) cache.delete(key);
+          const oldest = cache.keys().next().value;
+          if (cache.size >= CACHE_MAX_ENTRIES && oldest !== undefined) cache.delete(oldest);
+        }
         cache.set(cacheKey, { expires: Date.now() + CACHE_TTL_MS, value });
       }
       return value;
     } catch (error) {
       const failure = classifyProviderError(error);
+      if (failure.kind === 'budget' || options.signal?.aborted) throw error;
       recordFailure(providerId, performance.now() - attemptStartedAt, failure);
-      if (failure.kind === 'budget') throw error;
       breaker.recordFailure();
       if (failure.retryable && attempt < RETRY_LIMIT && !options.signal?.aborted) {
         const base = failure.retryAfterMs ?? 300 * 2 ** attempt;

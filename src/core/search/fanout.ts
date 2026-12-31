@@ -1,5 +1,5 @@
 import type { WebResult, WebSearchProvider } from '../answer/providers/web-search.js';
-import { queryVariants } from './intent.js';
+import { compactQuery, queryVariants } from './intent.js';
 import {
   classifyProviderError,
   failureLabel,
@@ -143,7 +143,7 @@ export async function fanOutWebSearch(options: {
 async function runBackend(
   backend: WebBackend,
   variants: string[],
-  options: { query: string; limit: number; signal?: AbortSignal; filter: 'strict' | 'off' },
+  options: { query: string; intent: SearchIntent; limit: number; signal?: AbortSignal; filter: 'strict' | 'off' },
   wasBudgetExhausted: () => boolean,
 ): Promise<{ hits: AnnotatedWebResult[]; tried: string[]; diagnostic: SearchDiagnostic }> {
   const provider = backend.provider;
@@ -153,6 +153,8 @@ async function runBackend(
   const seenUrls = new Set<string>();
   const errors: string[] = [];
   let rejectedHits = 0;
+  let irrelevantHits = 0;
+  let rawHits = 0;
   let successfulResponses = 0;
   let skippedForBudget = false;
   const failureKinds = new Set<ProviderFailureKind>();
@@ -162,7 +164,10 @@ async function runBackend(
     throw new Error(`web backend "${backend.id}" has no provider`);
   }
 
-  const providerVariants = backend.tier === 'longtail' ? variants.slice(0, 1) : variants;
+  const compact = ['general', 'question', 'factual', 'research'].includes(options.intent) ? compactQuery(options.query) : null;
+  const providerVariants = backend.tier === 'longtail'
+    ? [...new Set([variants[0], ...(compact && variants[0] === options.query.trim() ? [compact] : [])].filter((value): value is string => Boolean(value)))]
+    : variants;
   for (let i = 0; i < providerVariants.length; i++) {
     const variant = providerVariants[i];
     if (!variant) continue;
@@ -185,6 +190,7 @@ async function runBackend(
       );
       const sanitized = usableHits(response);
       const found = sanitized.hits;
+      rawHits += response.length;
       rejectedHits += sanitized.rejected;
       if (response.length > 0 && found.length === 0) {
         throw new Error('provider returned only unusable search results');
@@ -196,6 +202,7 @@ async function runBackend(
           : found.filter((hit) =>
               webHitIsRelevant(options.query, variant, hit.title, hit.snippet, hit.url),
             );
+      irrelevantHits += found.length - relevant.length;
       if (relevant.length > 0) {
         for (const hit of relevant) {
           const key = new URL(hit.url);
@@ -286,7 +293,9 @@ async function runBackend(
             ? `${hits.length} relevant; discarded ${rejectedHits} unusable result${rejectedHits === 1 ? '' : 's'}`
             : hits.length > 0
               ? `${hits.length} relevant`
-              : 'no relevant results',
+              : rawHits > 0
+                ? `no relevant results (${rawHits} candidates received; ${irrelevantHits} rejected by relevance)`
+                : 'provider returned no candidates',
       missingEnv: [],
       tookMs,
       resultCount: hits.length,

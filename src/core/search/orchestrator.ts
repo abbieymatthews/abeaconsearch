@@ -276,6 +276,7 @@ async function runTieredWebSearch(options: {
   signal?: AbortSignal;
   budgetMs: number;
   mode: SearchMode;
+  sourceType?: SourceType;
 }): Promise<{
   results: AnnotatedWebResult[];
   attempts: SearchDiagnostic[];
@@ -284,8 +285,9 @@ async function runTieredWebSearch(options: {
   const fast = options.backends.filter((backend) => backendTier(backend) === 'fast');
   const deep = options.backends.filter((backend) => backendTier(backend) === 'deep');
   const longtail = options.backends.filter((backend) => backendTier(backend) === 'longtail');
-  const deepMode = options.mode === 'deep' || wantsLongtailSources(options.query, options.intent);
-  const researchDeep = options.mode === 'deep' || wantsDeepWebSources(options.query, options.intent);
+  const sourceNeedsLongtail = options.sourceType === 'archive' || options.sourceType === 'forum' || options.sourceType === 'blog';
+  const deepMode = options.mode === 'deep' || sourceNeedsLongtail || wantsLongtailSources(options.query, options.intent);
+  const researchDeep = options.mode === 'deep' || sourceNeedsLongtail || options.sourceType === 'academic' || wantsDeepWebSources(options.query, options.intent);
   const fanOptions = {
     query: options.query,
     investigation: options.investigation,
@@ -368,8 +370,9 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
     webMode !== 'off' && query.trim().length > 0 && WEB_INTENTS.has(intent);
 
   const specs = options.backends ?? describeWebProviders(options.config);
+  const sourceType = options.sourceType ?? options.search.sourceType;
   const budgetMs =
-    (mode === 'deep' || wantsLongtailSources(query, intent) || wantsDeepWebSources(query, intent))
+    (mode === 'deep' || ['archive', 'forum', 'blog', 'academic'].includes(sourceType ?? '') || wantsLongtailSources(query, intent) || wantsDeepWebSources(query, intent))
       ? (options.config.deepSearchBudgetMs ?? DEFAULT_DEEP_SEARCH_BUDGET_MS)
       : (options.config.searchBudgetMs ?? DEFAULT_SEARCH_BUDGET_MS);
   const fan = shouldWeb
@@ -382,6 +385,7 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
         signal: options.signal,
         budgetMs,
         mode,
+        sourceType,
       })
     : {
         results: [],

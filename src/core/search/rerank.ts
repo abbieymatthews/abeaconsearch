@@ -5,6 +5,7 @@ import {
   type SourceType,
 } from './source-type.js';
 import type { DisplayHit, SearchIntent, SearchMode } from './types.js';
+import { tokenize } from '../text.js';
 import { isPrimarySource } from './primary-source.js';
 
 export interface RankableHit {
@@ -115,6 +116,21 @@ export function rerankHits(
 
     const domain = item.domain ?? item.hit.domain;
     const primary = isPrimarySource(query, item.hit.url);
+    // A brand/organisation homepage should not lose to papers mentioning its name.
+    const name = query.trim().toLowerCase();
+    if (/^[a-z0-9-]{2,40}$/.test(name) && item.hit.url && tokenize(item.plainTitle).includes(name)) {
+      try {
+        const url = new URL(item.hit.url);
+        const host = url.hostname.toLowerCase().replace(/^www\./, '');
+        const suffix = host.slice(name.length + 1);
+        if (host.startsWith(`${name}.`) && /^(?:com|org|net|gov|edu|io|au|uk|[a-z]{2}|(?:com|org|gov|edu|co)\.[a-z]{2})$/.test(suffix) && url.pathname === '/' && !url.search) {
+          score += 5;
+          reasons.push('homepage domain matches the search term');
+        }
+      } catch {
+        // A malformed URL is never homepage evidence.
+      }
+    }
     if (primary) {
       score += 3;
       reasons.push('first-party documentation or standard for this query');

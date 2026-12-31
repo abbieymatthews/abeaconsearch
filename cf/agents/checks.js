@@ -10,6 +10,26 @@ const cases = [
     'LK201 keyboard pinout',
     /^https:\/\/www\.netbsd\.org\/docs\/Hardware\/Machines\/DEC\/lk201\.html/i,
   ],
+  [
+    'Tasmania convict conduct records digitised original registers Libraries Tasmania',
+    'Tasmania convict conduct records',
+    /^https?:\/\/(?:[^/]+\.)?(?:tas\.gov\.au|archive\.org)\//i,
+  ],
+  [
+    'shift and stack discovery faint moving solar system objects KBMOD TESS research',
+    'KBMOD moving objects',
+    /^https?:\/\/(?:[^/]+\.)?(?:arxiv\.org|harvard\.edu|washington\.edu|github\.com|readthedocs\.io)\//i,
+  ],
+  [
+    'Australian open government data datasets and APIs for independent search engine developers',
+    'Australian open government data API',
+    /^https?:\/\/(?:[^/]+\.)?gov\.au\//i,
+  ],
+  [
+    'NASA',
+    'NASA official website',
+    /^https?:\/\/(?:www\.)?nasa\.gov\/?$/i,
+  ],
 ];
 
 async function read(path, send) {
@@ -25,7 +45,7 @@ export async function probe(kind, sequence, send = fetch) {
   const start = Date.now();
   const summary = (status, test) => ({ at: start, ms: Date.now() - start, status, test });
   const test =
-    kind === 'health' ? 'API health' : ['1983 catalogue', 'LK201 pinout'][sequence % cases.length];
+    kind === 'health' ? 'API health' : ['1983 catalogue', 'LK201 pinout', 'Tasmanian convict records', 'KBMOD research', 'Australian open data', 'NASA homepage'][sequence % cases.length];
   try {
     if (kind === 'health') {
       const data = await read('/api/health', send);

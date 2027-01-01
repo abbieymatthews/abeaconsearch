@@ -1,3 +1,4 @@
+import { normalizeName } from './names.js';
 import { STOPWORDS } from '../stopwords.js';
 import { isPrimarySource, primarySourceHosts, primarySubject } from './primary-source.js';
 import type { BeaconDocument } from '../types.js';
@@ -245,6 +246,10 @@ export function webHitIsRelevant(
   snippet: string | undefined,
   url?: string,
 ): boolean {
+  original = normalizeName(original);
+  variant = normalizeName(variant);
+  title = normalizeName(title);
+  snippet = normalizeName(snippet ?? '');
   // An explicitly quoted phrase must be present in the visible evidence.
   for (const match of original.matchAll(/"([^"]+)"|“([^”]+)”/g)) {
     const phrase = tokenize(match[1] ?? match[2] ?? '');

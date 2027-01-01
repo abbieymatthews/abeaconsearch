@@ -1,3 +1,4 @@
+import { normalizeName, isInitial, nameWords } from './names.js';
 import { isIP } from 'node:net';
 import { CALCULATION_RE, DOMAIN_RE, NETWORK_QUERY_RE, PLATE_RE } from '../query-patterns.js';
 import { isFunctionWord } from './relevance.js';
@@ -128,10 +129,11 @@ export function wantsDeepWebSources(query: string, intent: SearchIntent): boolea
 }
 
 function looksLikePerson(query: string): boolean {
-  const words = stripQuotes(query).split(/\s+/).filter(Boolean);
-  if (words.length < 2 || words.length > 4) return false;
+  const words = nameWords(stripQuotes(query));
+  if (words.length < 2 || words.length > 6 || words.every(isInitial)) return false;
   if (words.some((word) => /^(?:AI|API|CPU|GPU|VPN|DNS|SQL)$/i.test(word))) return false;
   return words.every((word) => {
+    if (isInitial(word)) return true;
     if (!/^[\p{L}][\p{L}'-]{1,}$/u.test(word)) return false;
     const lower = word.toLowerCase();
     return !isFunctionWord(lower) && !NOT_A_NAME.has(lower);
@@ -332,6 +334,11 @@ export function queryVariants(
   } else if (intent === 'person' || intent === 'company') {
     push(`"${plain}"`);
     push(plain);
+    if (intent === 'person') {
+      const normalized = normalizeName(plain);
+      push(normalized);
+      push(normalized.replace(/\.(?=\s|$)/gu, ''));
+    }
     const reordered = reorderedName(plain);
     if (reordered) push(reordered);
     const spelled = spellingVariant(plain);

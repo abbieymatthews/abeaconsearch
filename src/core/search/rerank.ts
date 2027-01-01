@@ -1,3 +1,4 @@
+import { hasName } from './names.js';
 import {
   classifySourceType,
   isIndieDomain,
@@ -113,6 +114,10 @@ export function rerankHits(
     });
     const reasons: string[] = [];
     let score = item.hit.score;
+    if (options.intent === 'person' && hasName(query, item.plainTitle)) {
+      score += 1.5;
+      reasons.push('full name in title');
+    }
 
     const domain = item.domain ?? item.hit.domain;
     const primary = isPrimarySource(query, item.hit.url);

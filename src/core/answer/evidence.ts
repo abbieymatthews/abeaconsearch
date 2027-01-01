@@ -1,3 +1,4 @@
+import { hasName, isInitial, nameWords } from '../search/names.js';
 import { normalizeWhitespace, tokenize } from '../text.js';
 import { STOPWORDS } from './extract.js';
 import type { EntityMatchType, TrustTier } from './types.js';
@@ -272,9 +273,10 @@ const TOPIC_WORDS = new Set([
 export function looksLikeIdentityQuery(query: string): boolean {
   const t = query.trim();
   if (/^["“].+["”]$/.test(t)) return true;
-  const words = t.split(/\s+/).filter(Boolean);
-  if (words.length < 2 || words.length > 4) return false;
+  const words = nameWords(t);
+  if (words.length < 2 || words.length > 6 || words.every(isInitial)) return false;
   return words.every((w) => {
+    if (isInitial(w)) return true;
     if (!/^[\p{L}][\p{L}'-]*$/u.test(w)) return false;
     const lower = w.toLowerCase();
     return !STOPWORDS.has(lower) && !TOPIC_WORDS.has(lower);
@@ -320,9 +322,7 @@ export function classifyEntityMatch(
 
   const cleanedTitle = cleanTitle(title);
   const titlePhrase = tokenize(cleanedTitle).join(' ');
-  const haystack = `${cleanedTitle} ${text.slice(0, 500)}`.toLowerCase();
-
-  if (haystack.includes(queryPhrase)) {
+  if (hasName(query, cleanedTitle) || hasName(query, text.slice(0, 500))) {
     return { type: 'exact', candidateName: titlePhrase || queryPhrase };
   }
 
@@ -372,7 +372,7 @@ export function clusterCandidates<
     // display label keeps the page's real title casing — `candidateName` is
     // always lowercase (it comes from `tokenize`), so using it as the label
     // too would turn "Maiz Gustavo" into "maiz gustavo" in the UI.
-    const key = name ? name.toLowerCase() : `source:${source.id}`;
+    const key = name ? name.normalize('NFC').toLowerCase().replace(/[’ʼ]/gu, "'") : `source:${source.id}`;
     const label = cleanTitle(source.title) || name || source.title;
     const existing = clusters.get(key);
     if (existing) {

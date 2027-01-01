@@ -1027,3 +1027,21 @@ it('runs relevant source tiers when a source-type filter is set even if the fast
   });
   expect(result.results.map((hit) => hit.url)).toEqual(['https://archive.org/details/historic-records']);
 });
+
+it('recovers from scattered name tokens and retains distinct same-title URLs', async () => {
+  const query = 'Ada Lovelace';
+  const response = await runUniversalSearch({
+    query, search: searchQuery(query), engine: new SearchEngine(), config,
+    backends: [
+      backend('Fast', async () => [
+        { title: 'Ada and Lovelace', snippet: 'Index of names', url: 'https://example.org/list' },
+      ]),
+      backend('Archive', async () => ['a', 'b'].map((id) => ({
+        title: query, snippet: 'Archive entry for Ada Lovelace', url: 'https://example.org/' + id,
+      })), 'archive-test', 'longtail'),
+    ],
+  });
+  const urls = response.results.map((hit) => hit.url);
+  expect(urls).toContain('https://example.org/a');
+  expect(urls).toContain('https://example.org/b');
+});

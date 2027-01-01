@@ -1,3 +1,4 @@
+import { hasName } from './names.js';
 import { describeWebProviders } from '../answer/providers/web-search.js';
 import {
   DEFAULT_DEEP_SEARCH_BUDGET_MS,
@@ -168,14 +169,14 @@ function emptyLocalResponse(search: SearchQuery, tookMs = 0): SearchResponse {
   };
 }
 
-function dedupe(items: Ranked[]): Ranked[] {
+function dedupe(items: Ranked[], preserveNamesakes: boolean): Ranked[] {
   const byUrl = new Map<string, Ranked>();
   const byTitle = new Map<string, Ranked>();
   const out: Ranked[] = [];
   for (const item of items) {
     const urlKey = item.hit.url ? canonicalUrl(item.hit.url) : '';
     const titled = titleKey(item.plainTitle);
-    const titleKeyId = item.domain ? `${item.domain}|${titled}` : '';
+    const titleKeyId = item.domain && !(preserveNamesakes && urlKey) ? `${item.domain}|${titled}` : '';
     const existing =
       (urlKey && byUrl.get(urlKey)) || (titleKeyId && byTitle.get(titleKeyId)) || undefined;
     if (existing) {
@@ -265,7 +266,7 @@ function idleBackend(backend: WebBackend, skipDetail: string): SearchDiagnostic 
  * Fast providers run on every live query. Scholarly providers run in parallel
  * for research-shaped queries and deep mode. Everyday queries that already
  * have fast hits do not wait on them. An empty fast tier gets one follow-up
- * with whatever budget is left. Long-tail providers run only in deep mode.
+ * with whatever budget is left. Weak name matches also trigger a bounded second pass.
  */
 async function runTieredWebSearch(options: {
   backends: WebBackend[];
@@ -282,7 +283,7 @@ async function runTieredWebSearch(options: {
   attempts: SearchDiagnostic[];
   queriesTried: string[];
 }> {
-  const entityQuery = /^[\p{L}\p{N}-]{2,80}$/u.test(options.query.trim()) || options.intent === 'navigation';
+  const entityQuery = options.intent === 'person' || /^[\p{L}\p{N}-]{2,80}$/u.test(options.query.trim()) || options.intent === 'navigation';
   const fast = options.backends.filter((backend) => backendTier(backend) === 'fast' || (entityQuery && backend.id === 'wikidata'));
   const deep = options.backends.filter((backend) => backendTier(backend) === 'deep' && !(entityQuery && backend.id === 'wikidata'));
   const longtail = options.backends.filter((backend) => backendTier(backend) === 'longtail');
@@ -306,8 +307,10 @@ async function runTieredWebSearch(options: {
   });
 
   const remaining = Math.max(0, options.budgetMs - (performance.now() - started));
+  const weakNameResults = options.intent === 'person' && !primary.results.some((hit) =>
+    hasName(options.query, hit.title) || hasName(options.query, hit.snippet ?? ''));
   const followUp =
-    (!researchDeep || !deepMode) && primary.results.length === 0 && remaining >= MIN_FOLLOW_UP_BUDGET_MS
+    (!researchDeep || !deepMode) && (primary.results.length === 0 || weakNameResults) && !options.signal?.aborted && remaining >= MIN_FOLLOW_UP_BUDGET_MS
       ? await fanOutWebSearch({
           ...fanOptions,
           backends: [...(!researchDeep ? deep : []), ...(!deepMode ? longtail : [])],
@@ -436,7 +439,7 @@ export async function runUniversalSearch(options: RunSearchOptions): Promise<Sea
   });
 
   const search = options.search;
-  const deduped = dedupe(webRanked);
+  const deduped = dedupe(webRanked, intent === 'person');
   const rankable = deduped.map((item) => ({
     hit: item.hit,
     plainTitle: item.plainTitle,

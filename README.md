@@ -1,4 +1,4 @@
-# 🔦 Beacon Search
+# 🔦 Abeekay Search
 
 A small, **fully open-source, self-hostable full-text search engine** with a web UI.
 No database, no external services — the index lives in memory and is persisted to a
@@ -6,10 +6,10 @@ single JSON file. Runs anywhere Node.js 20+ runs, or as a Docker container.
 
 - **Full-text search** with prefix + fuzzy matching, title/tag boosting, tag facets and highlighted snippets (powered by [MiniSearch](https://github.com/lucaong/minisearch)).
 - **Always-on open-web search** — every supported universal query fans out across keyed backends (Brave / Tavily / SearXNG / Mojeek) and free keyless ones: DuckDuckGo, Wikipedia, plus scholarly / archive sources (OpenAlex, Semantic Scholar, Crossref, arXiv, Europe PMC, Wikidata, Internet Archive, Open Library, DOAJ, Library of Congress, Project Gutenberg). **Deep mode** also queries Wayback Machine, Common Crawl, Hacker News, Reddit, and Marginalia. Pass `web=off` to opt out. Results are reranked so indie domains, primary sources, and older pages are not drowned by SEO megasites, and each hit is labelled by source type.
-- **Natural-language routing** — questions, navigation, research, images, people, local-place phrases, calculations, plates, embedded domains/IPs, and caller-network questions are classified separately before provider fan-out. `what is my IP address` reports only the request-visible address; Beacon explicitly cannot infer Wi-Fi, local LAN, DNS, or device hostname details.
+- **Natural-language routing** — questions, navigation, research, images, people, local-place phrases, calculations, plates, embedded domains/IPs, and caller-network questions are classified separately before provider fan-out. `what is my IP address` reports only the request-visible address; Abeekay explicitly cannot infer Wi-Fi, local LAN, DNS, or device hostname details.
 - **Query assistance** — explicit quoted phrases are enforced locally, web searches retry intent-aware rewrites, common misspellings get corrective suggestions, and failed/empty results show “Did you mean” actions.
 - **Provider health** — live web fan-outs record bounded, query-free health metrics per source: latency p50/p95/max, attempts, failures, rate limits, and last success/failure timestamps in Settings diagnostics.
-- **Not indexed by other search engines** — Beacon's HTML, `robots.txt`, Fastify responses, and Caddy proxy all request `noindex`, keeping the search application itself out of public search indexes.
+- **Not indexed by other search engines** — Abeekay's HTML, `robots.txt`, Fastify responses, and Caddy proxy all request `noindex`, keeping the search application itself out of public search indexes.
 - **IP address lookup** — type an IPv4 or IPv6 address into the search box for reverse DNS and RDAP network allocation details, including ranges, CIDR blocks, organization, and registration dates.
 - **Images tab** — search openly licensed media from Wikimedia Commons and Openverse with no API key. Thumbnails are proxied by this server so browsers never contact the image hosts directly.
 - **Answer weave** — question-like queries get a short written answer from retrieved sources (index + live web), with citations, trust tiers, and a confidence banner. When sources are thin or missing, an LLM knowledge fallback still answers (marked unverified). Only bestiality and sexual/physical violence against women are denied.
@@ -17,7 +17,7 @@ single JSON file. Runs anywhere Node.js 20+ runs, or as a Docker container.
 - **MCP server** (`beacon-mcp`, built on [`@modelcontextprotocol/sdk`](https://github.com/modelcontextprotocol/typescript-sdk)) exposing the plate checker and the index as tools for Claude & other MCP clients.
 - **REST API** built on [Fastify](https://fastify.dev/) with schema validation.
 - **Web UI** (React + Vite) for searching, plate checks, adding documents and crawling sites. Search autocomplete can reuse recent queries stored locally in the browser.
-- **Tor mode** — one-click onion / Tor-directory search. Results open through Beacon’s
+- **Tor mode** — one-click onion / Tor-directory search. Results open through Abeekay’s
   SOCKS5h proxy (Compose includes a Tor sidecar), so users do not need Tor Browser.
   Proxied pages are sandboxed: scripts and forms are disabled for safety, so some
   interactive sites will not work.
@@ -32,7 +32,7 @@ single JSON file. Runs anywhere Node.js 20+ runs, or as a Docker container.
 ### With Node.js
 
 ```bash
-git clone https://github.com/abbieymatthews030-star/abeaconsearch.git
+git clone https://github.com/abbieymatthews/abeaconsearch.git
 cd abeaconsearch
 npm install
 npm run build
@@ -42,7 +42,7 @@ npm start
 
 ### Deploy on a website server (Docker Compose)
 
-The production Compose setup puts Caddy in front of Beacon Search. Caddy obtains
+The production Compose setup puts Caddy in front of Abeekay Search. Caddy obtains
 and renews HTTPS certificates automatically and requires a username and password.
 The app itself has no published host port; only Caddy's HTTP/HTTPS ports are
 public. The index and Caddy certificates persist in Docker volumes. No external
@@ -81,7 +81,7 @@ This setup protects the whole UI and API with the same password.
 
 ### Public website on your own domain
 
-To publish Beacon as a full site without a login wall (custom domain + HTTPS,
+To publish Abeekay as a full site without a login wall (custom domain + HTTPS,
 admin write routes blocked at Caddy):
 
 ```sh
@@ -96,7 +96,7 @@ source files from your website server.
 
 ### Deploy on Cloudflare Containers
 
-Beacon runs unchanged in a Cloudflare Container. `cf/worker.js` starts the
+Abeekay runs unchanged in a Cloudflare Container. `cf/worker.js` starts the
 container behind a Durable Object, waits for `/api/health`, and proxies API
 traffic to Fastify. Public pages and static files are cached at the edge
 (`/assets/*` for a year, other files for an hour, HTML routes for a minute),
@@ -117,7 +117,7 @@ already-running container when that value changes. To use Workers Builds instead
 1. Push this repository to GitHub.
 2. In the Cloudflare dashboard, open **Workers & Pages → abeaconsearch →
    Settings → Builds** and connect the GitHub repository
-   (`abbieymatthews030-star/abeaconsearch`, branch `main`). Set the build
+   (`abbieymatthews/abeaconsearch`, branch `main`). Set the build
    command to `npm run build` and the deploy command to `npx wrangler deploy`.
    If the Worker does not exist yet, use **Create → Workers Builds** instead.
 3. Add any optional search keys (`BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY`,
@@ -165,7 +165,7 @@ curl -X POST http://localhost:7700/api/documents \
 ```
 
 After building and installing globally (`npm link` or `npm i -g .`) the CLI is
-available as `beacon`.
+available as `abeekay` (legacy alias `beacon`).
 
 ---
 
@@ -173,10 +173,10 @@ available as `beacon`.
 
 | Surface             | Name                           |
 | ------------------- | ------------------------------ |
-| Product (UI, docs)  | **Beacon Search**              |
-| npm package         | `abeaconsearch`                |
-| CLI binary          | `beacon`                       |
-| MCP server id / bin | `beacon-search` / `beacon-mcp` |
+| Product (UI, docs)  | **Abeekay Search**              |
+| npm package         | `abeekaysearch`                |
+| CLI binary          | `abeekay`                       |
+| MCP server id / bin | `beacon-search` / `abeekay-mcp` |
 
 ## HTTP API
 
@@ -436,3 +436,6 @@ web/             React + Vite single-page UI
 ## License
 
 [MIT](LICENSE)
+
+### Rebrand compatibility
+Abeekay Search retains its existing hosted domain, deployment resource names, environment variables, browser storage keys and legacy CLI/MCP aliases until a coordinated migration is ready. Existing users do not need to clear history or reconfigure their deployments.

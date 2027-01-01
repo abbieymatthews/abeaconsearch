@@ -153,7 +153,7 @@ export interface PlateConfig {
 
 /** Default crawler / bot User-Agent. Wikipedia also uses this; DuckDuckGo keeps a browser UA. */
 export const DEFAULT_USER_AGENT =
-  'BeaconSearchBot/1.0 (+https://github.com/abbieymatthews030-star/abeaconsearch)';
+  'BeaconSearchBot/1.0 (+https://github.com/abbieymatthews/abeaconsearch)';
 
 /** Default timeouts shared by lookups / HTTP helpers when callers omit one. */
 export const DEFAULT_LOOKUP_TIMEOUT_MS = 8_000;
@@ -259,7 +259,7 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
     crawlAllowPrivateHosts: readBool('BEACON_CRAWL_ALLOW_PRIVATE', false),
     maxBodyBytes: readInt('BEACON_MAX_BODY_BYTES', 8 * 1024 * 1024),
     site: {
-      name: readString('BEACON_SITE_NAME', 'Beacon Search'),
+      name: readString('BEACON_SITE_NAME', 'Abeekay Search'),
       url: readString('BEACON_SITE_URL', ''),
     },
     plate: {

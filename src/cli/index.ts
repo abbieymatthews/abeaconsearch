@@ -39,8 +39,8 @@ async function openEngine(): Promise<{ engine: PersistentEngine; indexFile: stri
 
 const program = new Command();
 program
-  .name('beacon')
-  .description('Beacon Search — self-hostable full-text search engine')
+  .name('abeekay')
+  .description('Abeekay Search — self-hostable full-text search engine')
   .version(pkg.version);
 
 program

@@ -128,8 +128,8 @@ function rewriteOnionLinks(html: string, baseUrl: string): string {
   const safeUrl = baseUrl.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
   const banner = `
 <div id="beacon-tor-banner" style="position:sticky;top:0;z-index:99999;background:#4b1d6b;color:#fff;padding:0.65rem 1rem;font:13px/1.4 ui-monospace,Menlo,monospace;border-bottom:2px solid #000">
-  <strong style="letter-spacing:0.12em">ABEACON TOR</strong>
-  &nbsp;·&nbsp; viewing via Beacon SOCKS
+  <strong style="letter-spacing:0.12em">ABEEKAY TOR</strong>
+  &nbsp;·&nbsp; viewing via Abeekay SOCKS
   &nbsp;·&nbsp; <a href="/" style="color:#fff">back to search</a>
   &nbsp;·&nbsp; <span style="opacity:0.85">${safeUrl}</span>
 </div>`;
@@ -144,7 +144,7 @@ function rewriteOnionLinks(html: string, baseUrl: string): string {
 
 /**
  * Fetch an onion URL through Tor and return either rewritten HTML (so further
- * onion clicks stay inside Beacon) or the raw bytes for non-HTML responses.
+ * onion clicks stay inside Abeekay) or the raw bytes for non-HTML responses.
  */
 export async function browseOnion(rawUrl: string, options: BrowseOptions): Promise<BrowseResult> {
   const parsed = parseOnionUrl(rawUrl);

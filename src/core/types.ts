@@ -25,7 +25,7 @@ export const optionalBooleanParam = z
   .optional()
   .transform((v) => parseBoolish(v, undefined));
 
-/** A document stored in the Beacon Search index. */
+/** A document stored in the Abeekay Search index. */
 export interface BeaconDocument {
   id: string;
   title: string;

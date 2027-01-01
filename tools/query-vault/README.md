@@ -1,4 +1,4 @@
-# ABeaconSearch query archive
+# Abeekay Search query archive
 
 Successful GET requests with a nonempty q on /api/query, /api/search, /api/images and /api/answer produce independent events. Automated probes, pagination and multiple requests from a single search can create multiple records. Suggestions, invalid requests, raw headers, cookies and client addresses are excluded. Users can enter identifying information into query text. Only authorized operators should access the database.
 

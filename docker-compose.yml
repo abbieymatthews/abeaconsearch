@@ -15,7 +15,7 @@ services:
       BEACON_CRAWL_ALLOW_PRIVATE: 'false'
       BEACON_TOR_ENABLED: 'true'
       BEACON_TOR_SOCKS: socks5h://tor:9050
-      BEACON_SITE_NAME: ${BEACON_SITE_NAME:-Beacon Search}
+      BEACON_SITE_NAME: ${BEACON_SITE_NAME:-Abeekay Search}
       BEACON_SITE_URL: ${BEACON_SITE_URL:-}
     volumes:
       - beacon-data:/data
@@ -34,7 +34,7 @@ services:
     networks:
       - app
 
-  # SOCKS5h proxy so Beacon can search and open .onion sites without users
+  # SOCKS5h proxy so Abeekay can search and open .onion sites without users
   # installing Tor Browser. Traffic stays on the compose network (not published).
   tor:
     image: dperson/torproxy:latest

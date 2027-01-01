@@ -10,7 +10,7 @@ interface ProviderConfig {
 
 /**
  * Polite-pool contact for scholarly APIs that ask for a mailto (Crossref,
- * OpenAlex). Not a monitored inbox — identifies the Beacon bot.
+ * OpenAlex). Not a monitored inbox — identifies the Abeekay bot.
  */
 const POLITE_MAILTO = 'beaconsearch-bot@users.noreply.github.com';
 

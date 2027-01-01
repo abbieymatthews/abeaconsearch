@@ -1,5 +1,5 @@
 # Public website front door — HTTPS + HSTS, no basic auth.
-# Use with docker-compose.public.yml when Beacon Search is the public site
+# Use with docker-compose.public.yml when Abeekay Search is the public site
 # on your domain. Review write endpoints before going live (see docs/website.md).
 {$BEACON_DOMAIN} {
 	encode zstd gzip

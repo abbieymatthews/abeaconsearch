@@ -1,17 +1,17 @@
 {
-  "name": "abeaconsearch",
+  "name": "abeekaysearch",
   "version": "1.0.0",
-  "description": "Beacon Search — a self-hostable, fully open-source full-text search engine with a web UI. No external services required.",
+  "description": "Abeekay Search — a self-hostable, fully open-source full-text search engine with a web UI. No external services required.",
   "type": "module",
   "license": "MIT",
-  "author": "abeaconsearch contributors",
-  "homepage": "https://github.com/abbieymatthews030-star/abeaconsearch#readme",
+  "author": "Abeekay Search contributors",
+  "homepage": "https://github.com/abbieymatthews/abeaconsearch#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/abbieymatthews030-star/abeaconsearch.git"
+    "url": "https://github.com/abbieymatthews/abeaconsearch.git"
   },
   "bugs": {
-    "url": "https://github.com/abbieymatthews030-star/abeaconsearch/issues"
+    "url": "https://github.com/abbieymatthews/abeaconsearch/issues"
   },
   "keywords": [
     "search",
@@ -23,6 +23,8 @@
     "open-source"
   ],
   "bin": {
+    "abeekay": "dist/cli/index.js",
+    "abeekay-mcp": "dist/mcp/index.js",
     "beacon": "dist/cli/index.js",
     "beacon-mcp": "dist/mcp/index.js"
   },

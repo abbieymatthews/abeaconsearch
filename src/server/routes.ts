@@ -129,7 +129,7 @@ a{color:#4b1d6b}</style></head><body><main>
 <h1>Could not open onion link</h1>
 <p>${safeMsg}</p>
 <p><code>${safeUrl}</code></p>
-<p><a href="/">← Back to ABEACON</a></p>
+<p><a href="/">← Back to ABEEKAY</a></p>
 </main></body></html>`;
 }
 
@@ -321,7 +321,7 @@ async function resolvePrimary(
         connected: true,
         ...(normalized && isIP(normalized) ? { clientIp: normalized } : {}),
         notes: [
-          'This request reached Beacon, so a network connection is active.',
+          'This request reached Abeekay, so a network connection is active.',
           'A server cannot determine your Wi-Fi SSID, local LAN address, DNS resolver, or device hostname from an HTTP request.',
         ],
       };
@@ -628,7 +628,7 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
 
     app.get('/tor/browse', async (request, reply) => {
       if (!config.tor.enabled) {
-        throw new HttpError(503, 'Tor is disabled on this Beacon instance');
+        throw new HttpError(503, 'Tor is disabled on this Abeekay instance');
       }
       reply.header(
         'content-security-policy',

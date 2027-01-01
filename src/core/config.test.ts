@@ -43,7 +43,7 @@ describe('loadConfig', () => {
     expect(config.plate.dvlaVesApiKey).toBeUndefined();
     expect(config.tor.enabled).toBe(true);
     expect(config.tor.socksUrl).toBe('socks5h://127.0.0.1:9050');
-    expect(config.site.name).toBe('Beacon Search');
+    expect(config.site.name).toBe('Abeekay Search');
     expect(config.site.url).toBe('');
     expect(config.answer.safeSearch).toBe(true);
     expect(config.answer.searchBudgetMs).toBe(6_000);

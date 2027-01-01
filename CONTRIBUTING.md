@@ -1,4 +1,4 @@
-# Contributing to Beacon Search
+# Contributing to Abeekay Search
 
 Thanks for taking the time to contribute! This project aims to stay small,
 dependency-light and easy to run anywhere.

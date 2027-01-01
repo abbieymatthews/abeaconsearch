@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Cloudflare Containers image for Beacon Search.
+# Cloudflare Containers image for Abeekay Search.
 # The Durable Object starts this image with PORT=8080 and forwards all HTTP
 # traffic to it. The search index is ephemeral under /tmp, matching the
 # previous Vercel container deployment.

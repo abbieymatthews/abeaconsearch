@@ -36,8 +36,8 @@ function fail(message: string): ToolText {
 }
 
 /**
- * Build the Beacon MCP server: number-plate tools (in-process) plus search-index
- * tools that proxy to a running Beacon Search HTTP API.
+ * Build the Abeekay MCP server: number-plate tools (in-process) plus search-index
+ * tools that proxy to a running Abeekay Search HTTP API.
  */
 export function buildMcpServer(options: BuildMcpServerOptions): McpServer {
   const { config, beaconApiUrl, version, fetchImpl } = options;
@@ -52,7 +52,7 @@ export function buildMcpServer(options: BuildMcpServerOptions): McpServer {
       instructions:
         'Tools for worldwide number-plate analysis (offline format/age/region by country, ' +
         'plus optional UK DVLA and DVSA lookups) and for searching / adding documents in a ' +
-        'running Beacon Search instance.',
+        'running Abeekay Search instance.',
     },
   );
 
@@ -218,8 +218,8 @@ export function buildMcpServer(options: BuildMcpServerOptions): McpServer {
   server.registerTool(
     'beacon_search',
     {
-      title: 'Search the Beacon index',
-      description: 'Full-text search against a running Beacon Search instance.',
+      title: 'Search the Abeekay index',
+      description: 'Full-text search against a running Abeekay Search instance.',
       inputSchema: {
         query: z.string().describe('Search query (blank lists documents newest-first)'),
         limit: z.number().int().min(1).max(50).optional(),
@@ -248,8 +248,8 @@ export function buildMcpServer(options: BuildMcpServerOptions): McpServer {
   server.registerTool(
     'beacon_index_document',
     {
-      title: 'Add a document to the Beacon index',
-      description: 'Create or replace a document in a running Beacon Search instance.',
+      title: 'Add a document to the Abeekay index',
+      description: 'Create or replace a document in a running Abeekay Search instance.',
       inputSchema: {
         title: z.string().min(1),
         body: z.string().default(''),
@@ -270,8 +270,8 @@ export function buildMcpServer(options: BuildMcpServerOptions): McpServer {
   server.registerTool(
     'beacon_stats',
     {
-      title: 'Beacon index statistics',
-      description: 'Document counts, top tags and sources from a running Beacon Search instance.',
+      title: 'Abeekay index statistics',
+      description: 'Document counts, top tags and sources from a running Abeekay Search instance.',
       inputSchema: {},
     },
     async () => {

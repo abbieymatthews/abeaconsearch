@@ -74,8 +74,8 @@ test('deep links get page metadata, client navigation updates the URL, and unkno
   page,
 }) => {
   const about = await page.goto('/about');
-  await expect(page).toHaveTitle('About Beacon Search');
-  await expect(page.getByRole('heading', { name: 'About Beacon Search' })).toBeVisible();
+  await expect(page).toHaveTitle('About Abeekay Search');
+  await expect(page.getByRole('heading', { name: 'About Abeekay Search' })).toBeVisible();
   expect(about?.headers()['x-robots-tag']).toContain('noindex');
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/);
 
@@ -86,16 +86,16 @@ test('deep links get page metadata, client navigation updates the URL, and unkno
   const siteNav = page.getByRole('navigation', { name: 'Site' });
   await siteNav.getByRole('button', { name: 'Privacy' }).click();
   await expect(page).toHaveURL(/\/privacy$/);
-  await expect(page).toHaveTitle('Privacy · Beacon Search');
+  await expect(page).toHaveTitle('Privacy · Abeekay Search');
   await expect(page.getByRole('heading', { name: 'Query logging on abeaconsearch.com' })).toBeVisible();
 
   await page.goBack();
   await expect(page).toHaveURL(/\/about$/);
-  await expect(page).toHaveTitle('About Beacon Search');
+  await expect(page).toHaveTitle('About Abeekay Search');
 
   await siteNav.getByRole('button', { name: 'Search' }).click();
   await expect(page).toHaveURL(/\/search$/);
-  await expect(page).toHaveTitle('Search · Beacon Search');
+  await expect(page).toHaveTitle('Search · Abeekay Search');
 
   const missing = await page.goto('/not-a-real-page');
   expect(missing?.status()).toBe(404);
@@ -165,7 +165,7 @@ test('the Images tab renders proxied thumbnails and credits the source', async (
   );
 
   await page.goto('/images');
-  await expect(page).toHaveTitle('Images · Beacon Search');
+  await expect(page).toHaveTitle('Images · Abeekay Search');
   await page.getByLabel('Search images').fill('beacon');
   await page.getByText('Image filters', {exact:true}).click();
   await page.getByLabel('Creator').fill('Alice');

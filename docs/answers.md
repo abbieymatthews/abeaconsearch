@@ -1,6 +1,6 @@
 # Answer weave
 
-Beacon can return a short written **answer** for a query, not just a list of
+Abeekay can return a short written **answer** for a query, not just a list of
 hits. Prefer retrieved sources and cite them; when sources are missing or thin,
 an LLM knowledge fallback still produces an answer (marked unverified). The
 response is explicit about trust, citations, and the narrow deny list.
@@ -76,7 +76,7 @@ Assigned from the source URL (`src/core/answer/trust.ts`):
 | `none`   | no statement could be tied to a source                                                                  |
 
 A `disclaimer` is attached for anything below `high`. When confidence is `none`
-and an LLM is configured, Beacon still returns an answer — prefixed
+and an LLM is configured, Abeekay still returns an answer — prefixed
 **"Unverified — …"** — generated from whatever extracts exist plus general
 knowledge. With no LLM and no usable sources, the response explains how to
 enable generation or add material. The endpoint always returns a non-empty

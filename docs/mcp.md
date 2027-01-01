@@ -1,11 +1,11 @@
-# Beacon MCP server
+# Abeekay MCP server
 
 `beacon-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server
 (built on the open-source `@modelcontextprotocol/sdk`) that exposes the number-plate
 checker and the search index as tools for Claude and other MCP clients.
 
 It speaks MCP over **stdio**. The plate tools run in-process; the `beacon_*` tools
-call a running Beacon Search HTTP API (so they share one index file with no
+call a running Abeekay Search HTTP API (so they share one index file with no
 concurrent-writer races).
 
 ## Tools

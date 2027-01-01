@@ -106,7 +106,7 @@ export function evaluateQueryContent(raw: string): ContentDecision {
 /** User-facing denial copy when a query hits the content policy. */
 export function deniedAnswerText(category: DeniedCategory): string {
   return (
-    'This query cannot be answered. Beacon does not return results for ' +
+    'This query cannot be answered. Abeekay does not return results for ' +
     (category === 'bestiality'
       ? 'bestiality'
       : 'sexual or physical violence against women') +

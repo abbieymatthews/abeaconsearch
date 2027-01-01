@@ -482,7 +482,7 @@ export class WikipediaProvider implements WebSearchProvider {
 }
 
 /**
- * Every web backend Beacon can use. Keyed providers are active when their
+ * Every web backend Abeekay can use. Keyed providers are active when their
  * credential is set, whether or not `BEACON_ANSWER_WEB_SEARCH` names them.
  * Keyless backends (DuckDuckGo, Wikipedia, and deep scholarly/archive sources)
  * are on unless keyless search is disabled.

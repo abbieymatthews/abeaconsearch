@@ -421,7 +421,7 @@ export class AnswerService {
 
     const searchGaps = this.buildSearchGaps(retrieved, warnings);
     searchGaps.push(
-      ...conflicts.map((note) => `${note} Both sides are cited — Beacon does not pick a winner.`),
+      ...conflicts.map((note) => `${note} Both sides are cited — Abeekay does not pick a winner.`),
     );
     if (decision.missingParts.length > 0) {
       searchGaps.push(

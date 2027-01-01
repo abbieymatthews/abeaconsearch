@@ -423,7 +423,7 @@ export function torHitsToDisplay(hits: TorSearchHit[], query: string): DisplayHi
     return {
       id: `tor:${hit.url}`,
       title: highlight(hit.title, tokens),
-      // Browse through Beacon so ordinary browsers can open .onion links.
+      // Browse through Abeekay so ordinary browsers can open .onion links.
       url: onionBrowsePath(hit.url),
       snippet: highlight(hit.snippet || hostname, tokens),
       domain: hostname,

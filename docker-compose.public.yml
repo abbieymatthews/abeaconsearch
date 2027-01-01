@@ -1,4 +1,4 @@
-# Public website stack — same Beacon + Tor services as docker-compose.yml,
+# Public website stack — same Abeekay + Tor services as docker-compose.yml,
 # but Caddy serves your domain without basic auth.
 #
 #   cp deploy/.env.public.example .env
@@ -11,7 +11,7 @@
 services:
   beacon:
     environment:
-      BEACON_SITE_NAME: ${BEACON_SITE_NAME:-Beacon Search}
+      BEACON_SITE_NAME: ${BEACON_SITE_NAME:-Abeekay Search}
       BEACON_SITE_URL: ${BEACON_SITE_URL:-}
       # Slightly stricter defaults when the UI is on the open internet.
       BEACON_RATE_LIMIT_MAX: ${BEACON_RATE_LIMIT_MAX:-80}

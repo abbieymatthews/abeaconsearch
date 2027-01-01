@@ -1,6 +1,6 @@
 # Minimal SearXNG config for the bundled docker-compose stack.
 # `use_default_settings: true` merges this with SearXNG's own defaults (170+
-# search engines), so only the bits Beacon actually needs are overridden here.
+# search engines), so only the bits Abeekay actually needs are overridden here.
 use_default_settings: true
 
 general:

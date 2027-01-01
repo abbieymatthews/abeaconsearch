@@ -1,5 +1,5 @@
 /**
- * Thin HTTP client for a running Beacon Search server. Used by the MCP server so
+ * Thin HTTP client for a running Abeekay Search server. Used by the MCP server so
  * that its `search`/`index` tools operate through the same API (and index file)
  * as everything else, avoiding concurrent-writer races on the snapshot.
  */
@@ -27,7 +27,7 @@ export class BeaconClient {
       });
     } catch (error) {
       throw new Error(
-        `Cannot reach the Beacon API at ${this.baseUrl} (${
+        `Cannot reach the Abeekay API at ${this.baseUrl} (${
           error instanceof Error ? error.message : String(error)
         }). Start it with \`beacon serve\` or set BEACON_API_URL.`,
       );
@@ -39,7 +39,7 @@ export class BeaconClient {
         payload = JSON.parse(text) as unknown;
       } catch {
         throw new Error(
-          `Beacon API HTTP ${response.status} returned non-JSON body: ${text.slice(0, 200)}`,
+          `Abeekay API HTTP ${response.status} returned non-JSON body: ${text.slice(0, 200)}`,
         );
       }
     }
@@ -47,7 +47,7 @@ export class BeaconClient {
       const message =
         payload && typeof payload === 'object' && 'message' in payload
           ? String((payload as { message: unknown }).message)
-          : `Beacon API returned HTTP ${response.status}`;
+          : `Abeekay API returned HTTP ${response.status}`;
       throw new Error(message);
     }
     return payload as T;

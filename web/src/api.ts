@@ -302,7 +302,7 @@ export interface SearchParams {
   prefix?: boolean;
   /** `force` always searches the web; `off` never does. Omit for auto. */
   web?: 'force' | 'off';
-  /** Tor mode: onion / Tor-directory results only, opened through Beacon. */
+  /** Tor mode: onion / Tor-directory results only, opened through Abeekay. */
   tor?: boolean;
   /** Focus retrieval on primary sources, counterevidence, or archival material. */
   investigation?: InvestigationOptions;

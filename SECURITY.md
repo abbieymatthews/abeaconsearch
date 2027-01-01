@@ -12,7 +12,7 @@ a public issue. You will receive an acknowledgement within a few days.
 
 ## Deployment notes
 
-Beacon Search ships with **no authentication**. The write endpoints
+Abeekay Search ships with **no authentication**. The write endpoints
 (`POST/PUT/DELETE /api/documents`, `/api/crawl`, `/api/index/clear`) are open to
 anyone who can reach the port. When exposing it beyond localhost:
 

@@ -1,6 +1,6 @@
-# Run Beacon Search as a full website on your domain
+# Run Abeekay Search as a full website on your domain
 
-Beacon Search is already a website: React UI + API behind Caddy with automatic
+Abeekay Search is already a website: React UI + API behind Caddy with automatic
 HTTPS. This guide turns a VPS (or any Docker host) into `https://your-domain`
 **without Vercel** or any other PaaS.
 
@@ -74,11 +74,11 @@ Optional env vars (also set by the public `.env` example):
 | ------------------ | -------------------------------------------------------------------------- |
 | `BEACON_DOMAIN`    | Hostname Caddy terminates TLS for                                          |
 | `BEACON_SITE_URL`  | Canonical `https://…` origin reported by `/api/health` and shown in the UI |
-| `BEACON_SITE_NAME` | Product name (default `Beacon Search`)                                     |
+| `BEACON_SITE_NAME` | Product name (default `Abeekay Search`)                                     |
 
-Beacon is not intended to be indexed by Google, Bing, or other crawlers. Its
+Abeekay is not intended to be indexed by Google, Bing, or other crawlers. Its
 HTML metadata, `robots.txt`, Fastify headers, and Caddy proxy all request
-`noindex`; users still receive live open-web results inside Beacon.
+`noindex`; users still receive live open-web results inside Abeekay.
 
 ## 5. Update and back up
 

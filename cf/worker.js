@@ -5,7 +5,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { cacheControlFor, isExpensiveApi, limitSearch, setClientAddress } from './edge.js';
 
 /**
- * Cloudflare Containers front door for Beacon Search.
+ * Cloudflare Containers front door for Abeekay Search.
  *
  * The Worker owns one Durable Object instance. That instance boots the
  * Docker image, waits for Fastify's /api/health endpoint, and forwards every
@@ -164,7 +164,7 @@ export class BeaconContainer extends DurableObject {
   async startAndWaitForPort() {
     const container = this.ctx.container;
     if (!container) {
-      throw new Error('Beacon container binding is not configured');
+      throw new Error('Abeekay container binding is not configured');
     }
 
     if (!container.running) {
@@ -193,7 +193,7 @@ export class BeaconContainer extends DurableObject {
       await scheduler.wait(READY_INTERVAL_MS);
     }
 
-    throw new Error(`Beacon container did not become ready on port ${CONTAINER_PORT}`);
+    throw new Error(`Abeekay container did not become ready on port ${CONTAINER_PORT}`);
   }
 
   limitSearch(request) {
@@ -246,8 +246,8 @@ export class BeaconContainer extends DurableObject {
     if (this.monitoring) return;
     this.monitoring = this.ctx.container
       .monitor()
-      .then(() => console.log('Beacon container exited successfully'))
-      .catch((error) => console.error('Beacon container failed:', error))
+      .then(() => console.log('Abeekay container exited successfully'))
+      .catch((error) => console.error('Abeekay container failed:', error))
       .finally(() => {
         this.monitoring = undefined;
       });

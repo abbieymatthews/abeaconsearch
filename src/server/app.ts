@@ -21,12 +21,12 @@ export interface BuildAppOptions {
 }
 
 const PLACEHOLDER_PAGE = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Beacon Search</title>
+<html lang="en"><head><meta charset="utf-8"><title>Abeekay Search</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow,noarchive,nosnippet">
 <style>body{font:16px/1.6 system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1.5rem;color:#1a1a2e}code{background:#eee;padding:.15em .4em;border-radius:4px}</style>
 </head><body>
-<h1>🔦 Beacon Search API is running</h1>
+<h1>🔦 Abeekay Search API is running</h1>
 <p>The web UI has not been built yet. Run <code>npm run build:web</code> (or the full
 <code>npm run build</code>) and restart, or use the JSON API directly:</p>
 <ul>
@@ -133,14 +133,14 @@ function acceptsHtml(accept: string | undefined): boolean {
 
 function notFoundHtml(): string {
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Page not found · Beacon Search</title>
+<html lang="en"><head><meta charset="utf-8"><title>Page not found · Abeekay Search</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow,noarchive,nosnippet">
 <style>body{font:16px/1.6 system-ui,sans-serif;max-width:34rem;margin:5rem auto;padding:0 1.5rem;color:#f7f6f2;background:#0c0c0d}a{color:#c9b458}</style>
 </head><body>
 <h1>Page not found</h1>
-<p>That page does not exist on this Beacon instance.</p>
-<p><a href="/">Search Beacon</a> · <a href="/about">About</a> · <a href="/privacy">Privacy</a></p>
+<p>That page does not exist on this Abeekay instance.</p>
+<p><a href="/">Search Abeekay</a> · <a href="/about">About</a> · <a href="/privacy">Privacy</a></p>
 </body></html>`;
 }
 

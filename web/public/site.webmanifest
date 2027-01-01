@@ -1,6 +1,6 @@
 {
-  "name": "Beacon Search",
-  "short_name": "Beacon",
+  "name": "Abeekay Search",
+  "short_name": "Abeekay",
   "description": "Self-hostable open-source search website.",
   "start_url": "/",
   "display": "standalone",

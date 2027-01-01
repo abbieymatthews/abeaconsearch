@@ -268,7 +268,7 @@ describe('HTTP API', () => {
       plateChecks: expect.any(Object),
       answer: { enabled: true, webSearch: null, llm: [] },
       tor: { enabled: true },
-      site: { name: 'Beacon Search', url: '' },
+      site: { name: 'Abeekay Search', url: '' },
     });
     expect(Object.keys(bare.json()).sort()).toEqual(Object.keys(api.json()).sort());
   });
@@ -595,7 +595,7 @@ describe('HTTP API', () => {
     const res = await app.inject({ method: 'GET', url: '/' });
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toContain('text/html');
-    expect(res.body).toContain('Beacon Search API is running');
+    expect(res.body).toContain('Abeekay Search API is running');
     expect(res.body).toContain('noindex');
     expect(res.headers['x-robots-tag']).toContain('noindex');
   });
@@ -895,7 +895,7 @@ describe('SPA deep links, metadata and HTML 404s', () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toContain('text/html');
-    expect(res.body).toContain('<title>About Beacon Search</title>');
+    expect(res.body).toContain('<title>About Abeekay Search</title>');
     expect(res.body).toContain('content="noindex,nofollow,noarchive,nosnippet"');
     expect(res.headers['x-robots-tag']).toContain('noindex');
     expect(res.body).toContain('<link rel="canonical" href="https://example.test/about" />');
@@ -908,7 +908,7 @@ describe('SPA deep links, metadata and HTML 404s', () => {
       headers: { accept: 'text/html' },
     });
     expect(res.statusCode).toBe(200);
-    expect(res.body).toContain('<title>Search · Beacon Search</title>');
+    expect(res.body).toContain('<title>Search · Abeekay Search</title>');
     expect(res.body).toContain('content="noindex,nofollow,noarchive,nosnippet"');
     expect(res.body).toContain('<link rel="canonical" href="https://example.test/" />');
   });
@@ -920,7 +920,7 @@ describe('SPA deep links, metadata and HTML 404s', () => {
       headers: { accept: 'text/html' },
     });
     expect(res.statusCode).toBe(200);
-    expect(res.body).toContain('<title>Privacy · Beacon Search</title>');
+    expect(res.body).toContain('<title>Privacy · Abeekay Search</title>');
   });
 
   it('redirects the legacy /docs alias to /about', async () => {

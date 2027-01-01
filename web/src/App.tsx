@@ -44,7 +44,7 @@ import { buildSearchSuggestions, type SearchSuggestion } from './search-suggesti
 type Tab = 'search' | 'images' | 'history' | 'about' | 'privacy' | 'settings';
 
 const DEFAULT_PAGE_SIZE = 10;
-const SITE_REPO = 'https://github.com/abbieymatthews030-star/abeaconsearch';
+const SITE_REPO = 'https://github.com/abbieymatthews/abeaconsearch';
 
 function useDebounced<T>(value: T, delayMs: number): T {
   const [debounced, setDebounced] = useState(value);
@@ -137,7 +137,7 @@ const KIND_LABEL: Record<string, string> = {
 
 
 /** ASCII-style radial dot burst — the "beacon". Pure SVG, inherits color. */
-function Beacon({ size = 200 }: { size?: number }): JSX.Element {
+function Abeekay({ size = 200 }: { size?: number }): JSX.Element {
   const c = size / 2;
   const maxR = c - size * 0.03;
   const step = size * 0.056;
@@ -163,7 +163,7 @@ function Beacon({ size = 200 }: { size?: number }): JSX.Element {
       width={size}
       height={size}
       role="img"
-      aria-label="Beacon"
+      aria-label="Abeekay"
     >
       {dots}
       <circle cx={c} cy={c} r={size * 0.02} />
@@ -336,7 +336,7 @@ function useClientSettings(): ClientSettingsApi {
   return { values, setValue, resetIds };
 }
 
-/** How many distinct sources/capabilities Beacon currently has wired up. */
+/** How many distinct sources/capabilities Abeekay currently has wired up. */
 function countConnectedSources(health: HealthResponse | null): number {
   if (!health) return 0;
   let n = 1; // the local full-text index is always available
@@ -609,7 +609,7 @@ export function App(): JSX.Element {
     return () => controller.abort();
   }, [torMode, health?.tor?.enabled]);
 
-  const siteName = health?.site?.name?.trim() || 'Beacon Search';
+  const siteName = health?.site?.name?.trim() || 'Abeekay Search';
   const canonicalHost = siteHost(health?.site?.url);
   const tagline = torMode
     ? 'tor · onion search'
@@ -669,7 +669,7 @@ export function App(): JSX.Element {
             }}
             aria-label={`${siteName} home`}
           >
-            <Beacon size={40} />
+            <Abeekay size={40} />
             <h1>{siteName}</h1>
             <p>{tagline}</p>
           </button>
@@ -1269,7 +1269,7 @@ function SearchView({
       <section className="search search--home" data-search-intent={result?.intent}>
         <div className="hero">
           <div className="hero__mark">
-            <Beacon size={148} />
+            <Abeekay size={148} />
           </div>
           <h1 className="hero__brand">{siteName}</h1>
           {searchForm}
@@ -1896,12 +1896,12 @@ function NetworkCard({ primary }: { primary: NetworkPrimary }): JSX.Element {
       </div>
       <dl className="kv">
         <div>
-          <dt>Visible IP to Beacon</dt>
+          <dt>Visible IP to Abeekay</dt>
           <dd>{primary.clientIp ?? 'Not available'}</dd>
         </div>
         <div>
           <dt>Connection</dt>
-          <dd>{primary.connected ? 'Connected to Beacon' : 'Unknown'}</dd>
+          <dd>{primary.connected ? 'Connected to Abeekay' : 'Unknown'}</dd>
         </div>
       </dl>
       <p className="notice">{primary.notes.join(' ')}</p>
@@ -1970,7 +1970,7 @@ function HistoryView({
         </ul>
       ) : (
         <div className="empty">
-          <Beacon size={120} />
+          <Abeekay size={120} />
           <strong>No history yet</strong>
           <span>Queries you run will show up here.</span>
         </div>
@@ -2217,7 +2217,7 @@ function ImagesView({
             </ul>
           ) : (
             <div className="empty">
-              <Beacon size={96} />
+              <Abeekay size={96} />
               <strong>{data.totalRelation === 'lower-bound' ? 'Search incomplete' : 'No images found'}</strong>
               <span>Try a shorter or different query.</span>
             </div>
@@ -2235,7 +2235,7 @@ function ImagesView({
 
       {!loading && !data && !error && (
         <div className="empty images__empty">
-          <Beacon size={110} />
+          <Abeekay size={110} />
           <strong>Search openly licensed images</strong>
           <span>Wikimedia Commons and Openverse, no API key required.</span>
         </div>
@@ -2448,7 +2448,7 @@ function LibraryView({
       ) : (
         !loading && (
           <div className="empty">
-            <Beacon size={120} />
+            <Abeekay size={120} />
             <strong>Index empty</strong>
             <span>Add a document or crawl a site to get started.</span>
           </div>
@@ -2875,7 +2875,7 @@ function ImportView({ onDone }: { onDone: () => void }): JSX.Element {
   return (
     <form className="form" onSubmit={submit}>
       <p className="notice">
-        Paste the same JSON <code>beacon import</code> accepts: an array of documents, or{' '}
+        Paste the same JSON <code>abeekay import</code> accepts: an array of documents, or{' '}
         <code>{'{ "documents": [ ... ] }'}</code>. Each item may set <code>id</code>,{' '}
         <code>title</code>, <code>body</code>, <code>url</code>, <code>tags</code>, and{' '}
         <code>source</code>.
@@ -3513,7 +3513,7 @@ function AboutView({
         configured providers by default, while <code>/api/search</code> keeps the dedicated local
         index separate. Natural-language questions route to the appropriate search intent; literal
         or embedded domains and IPs get lookup cards, network questions report only what the
-        request reveals, and Beacon evaluates arithmetic, checks vehicle registration marks
+        request reveals, and Abeekay evaluates arithmetic, checks vehicle registration marks
         across supported countries — typed as-is, no prefix needed — and builds cited answers
         from retrieved sources. Optional Tor mode searches
         onion services through a SOCKS proxy. This site asks other search engines not to index it.
@@ -3550,7 +3550,7 @@ function AboutView({
       </ul>
       <h3>Open source</h3>
       <p>
-        MIT licensed. CLI (<code>beacon</code>) and MCP server (<code>beacon-mcp</code>) ship with
+        MIT licensed. CLI (<code>abeekay</code>) and MCP server (<code>abeekay-mcp</code>) ship with
         the same package.{' '}
         <a href={SITE_REPO} target="_blank" rel="noreferrer">
           Source on GitHub
@@ -3567,7 +3567,7 @@ function PrivacyView({ siteName }: { siteName: string }): JSX.Element {
       <h2>Privacy</h2>
       <p>
         {siteName} is self-hosted software. What is logged or stored depends on how this instance is
-        configured by its operator — there is no Beacon Search cloud that receives your queries by
+        configured by its operator — there is no Abeekay Search cloud that receives your queries by
         default.
       </p>
       <h3>Query logging on abeaconsearch.com</h3>
@@ -3618,7 +3618,7 @@ function PrivacyView({ siteName }: { siteName: string }): JSX.Element {
         <li>
           A reverse proxy, CDN or hosting provider in front of this instance (for example
           Cloudflare) may collect request metadata such as IP address, user agent and full URL under
-          its own policy. That collection is controlled by the operator, not by Beacon.
+          its own policy. That collection is controlled by the operator, not by Abeekay.
         </li>
         <li>The operator may keep standard server access logs; ask them for retention details.</li>
       </ul>
@@ -3626,7 +3626,7 @@ function PrivacyView({ siteName }: { siteName: string }): JSX.Element {
       <p>
         When Tor is on, onion search and `.onion` browsing go through the configured SOCKS5h proxy.
         Tor hides the destination from your local network; it does not hide the query from this
-        Beacon server, which still receives it so it can search and render results.
+        Abeekay server, which still receives it so it can search and render results.
       </p>
       <h3>Operator note</h3>
       <p>
@@ -3874,7 +3874,7 @@ function SourcesSection({
         )}
       </div>
       <p className="notice">
-        Every source Beacon can actually use right now, derived live from its configuration —
+        Every source Abeekay can actually use right now, derived live from its configuration —
         nothing here is hard-coded.
       </p>
       <p className="notice">
@@ -4077,7 +4077,7 @@ function PrivacySection({
             A plate check validates the mark for the selected country. For the UK, it can also query
             DVLA/DVSA when those APIs are configured.
           </li>
-          <li>Nothing else leaves this server. There is no analytics or telemetry in Beacon.</li>
+          <li>Nothing else leaves this server. There is no analytics or telemetry in Abeekay.</li>
         </ul>
       </div>
     </section>
@@ -4273,7 +4273,7 @@ function AdvancedSection({
       <details className="settings__group">
         <summary>MCP</summary>
         <p className="notice">
-          <code>beacon-mcp</code> exposes the plate checker and the search index as tools for MCP
+          <code>abeekay-mcp</code> exposes the plate checker and the search index as tools for MCP
           clients. See the Docs tab for the CLI commands.
         </p>
       </details>

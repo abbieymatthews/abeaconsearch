@@ -5,7 +5,7 @@ import type { BeaconDocument } from '../types.js';
 import { tokenize } from '../text.js';
 import type { SearchIntent } from './types.js';
 
-const ENGINE_HELP_RE = /minisearch|beacon search/i;
+const ENGINE_HELP_RE = /minisearch|abeekay search|beacon search/i;
 const TRACKING_PARAMS = [
   /^utm_/i,
   /^(fbclid|gclid|msclkid|dclid|twclid|igshid|mc_eid|mc_cid|yclid|_ga|_gl)$/i,

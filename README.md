@@ -12,7 +12,7 @@ single JSON file. Runs anywhere Node.js 20+ runs, or as a Docker container.
 - **Not indexed by other search engines** — Abeekay's HTML, `robots.txt`, Fastify responses, and Caddy proxy all request `noindex`, keeping the search application itself out of public search indexes.
 - **IP address lookup** — type an IPv4 or IPv6 address into the search box for reverse DNS and RDAP network allocation details, including ranges, CIDR blocks, organization, and registration dates.
 - **Images tab** — search openly licensed media from Wikimedia Commons and Openverse with no API key. Thumbnails are proxied by this server so browsers never contact the image hosts directly.
-- **Answer weave** — question-like queries get cited passages from retrieved sources. Beacon keeps ambiguous identities separate and does not fill evidence gaps with model knowledge.
+- **Answer weave** — question-like queries get cited passages from retrieved sources. Abeekay keeps ambiguous identities separate and does not fill evidence gaps with model knowledge.
 - **Worldwide number plate checker** — pick a country, validate format (and age/region where that system encodes them). For the UK, optional free DVLA tax/MOT and DVSA MOT history lookups.
 - **MCP server** (`beacon-mcp`, built on [`@modelcontextprotocol/sdk`](https://github.com/modelcontextprotocol/typescript-sdk)) exposing the plate checker and the index as tools for Claude & other MCP clients.
 - **REST API** built on [Fastify](https://fastify.dev/) with schema validation.
@@ -332,7 +332,7 @@ of what the sources do not establish:
 2. **Ground** — the sentences that best answer the query are extracted and tied
    to the source they came from.
 3. **Weave** — an optional LLM selects verbatim grounded sentences. If the
-   model adds unsupported text or fails, Beacon uses the deterministic
+   model adds unsupported text or fails, Abeekay uses the deterministic
    extracts instead. Without usable evidence, it does not call the model.
 4. **Attribute** — every sentence carries `[n]` citation markers; each source
    gets a trust tier (`official` / `established` / `community` / `unverified`),
@@ -391,7 +391,7 @@ Tor may take time to connect after a cold start; the UI reports connection failu
 Optional search services are configured in [`.env.example`](.env.example):
 
 - `BEACON_NER_URL` can point to a trusted, self-hosted Hugging Face
-  token-classification endpoint. Beacon uses grouped model predictions for
+  token-classification endpoint. Abeekay uses grouped model predictions for
   specialist routing, keeps its local classifier as a fallback, and never
   treats model output as evidence. The endpoint receives eligible queries.
   Localized Wikidata labels can add queries when the requested language and

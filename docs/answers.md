@@ -46,7 +46,7 @@ missing information.
    used and `synthesizer` is `extractive`.
 4. **Verify** (`src/core/answer/answer-service.ts`) — every model-selected
    sentence must match the cited extract exactly except for whitespace and
-   final punctuation. If verification fails, Beacon uses the deterministic
+   final punctuation. If verification fails, Abeekay uses the deterministic
    evidence extracts instead.
 
 ## Trust tiers

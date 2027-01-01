@@ -67,6 +67,15 @@ describe('loadConfig', () => {
     expect(config.site.url).toBe('https://search.example.com');
   });
 
+  it('migrates legacy deployment site names without overriding custom names', () => {
+    for (const legacyName of ['Beacon Search', 'ABeaconSearch', 'ABEACON', 'Beacon']) {
+      process.env.BEACON_SITE_NAME = legacyName;
+      expect(loadConfig().site.name).toBe('Abeekay Search');
+    }
+    process.env.BEACON_SITE_NAME = 'Independent Library Search';
+    expect(loadConfig().site.name).toBe('Independent Library Search');
+  });
+
   it('trims string env values', () => {
     process.env.BEACON_HOST = '  127.0.0.1  ';
     expect(loadConfig().host).toBe('127.0.0.1');

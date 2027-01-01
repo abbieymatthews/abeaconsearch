@@ -236,6 +236,11 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
   const cwd = process.cwd();
   const dataDir = path.resolve(cwd, readString('BEACON_DATA_DIR', 'data'));
   const nodeEnv = process.env.NODE_ENV ?? 'development';
+  const configuredSiteName = readString('BEACON_SITE_NAME', 'Abeekay Search');
+  // Migrate legacy hosted branding, while preserving custom self-hosted names.
+  const siteName = /^(?:a?beacon\s*search|abeacon|beacon)$/i.test(configuredSiteName)
+    ? 'Abeekay Search'
+    : configuredSiteName;
 
   const base: Config = {
     host: readString('BEACON_HOST', '0.0.0.0'),
@@ -259,7 +264,7 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
     crawlAllowPrivateHosts: readBool('BEACON_CRAWL_ALLOW_PRIVATE', false),
     maxBodyBytes: readInt('BEACON_MAX_BODY_BYTES', 8 * 1024 * 1024),
     site: {
-      name: readString('BEACON_SITE_NAME', 'Abeekay Search'),
+      name: siteName,
       url: readString('BEACON_SITE_URL', ''),
     },
     plate: {

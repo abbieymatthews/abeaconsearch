@@ -3056,3 +3056,11 @@ input[type='search']::-webkit-search-cancel-button {
     grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
   }
 }
+.result__evidence {
+  margin-top: 0.35rem;
+  font-size: 0.82rem;
+}
+
+.result__evidence summary {
+  cursor: pointer;
+}

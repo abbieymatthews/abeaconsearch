@@ -1,10 +1,12 @@
 import { BUILD_REVISION } from '../core/build-revision.js';
 import { isIP } from 'node:net';
+import { PassThrough } from 'node:stream';
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { AnswerBusyError, type AnswerService } from '../core/answer/index.js';
 import type { Config } from '../core/config.js';
 import { DEFAULT_USER_AGENT } from '../core/config.js';
+import { crawlUrlKey, type CrawlQueue } from '../core/crawl-queue.js';
 import { crawl } from '../core/crawler.js';
 import { isAllowedThumbnailUrl, normalizeThumbnailUrl, searchImages } from '../core/images/search.js';
 import { CalculationError, evaluateExpression } from '../core/lookups/calculator.js';
@@ -21,6 +23,7 @@ import {
   type UniversalQueryResponse,
 } from '../core/query-router.js';
 import { runUniversalSearch } from '../core/search/orchestrator.js';
+import type { SearchEnvelope } from '../core/search/types.js';
 import type { RuntimeSettingsStore } from '../core/runtime-settings.js';
 import type { PersistentEngine } from '../core/store.js';
 import { roundMs } from '../core/timing.js';
@@ -81,6 +84,7 @@ export interface RouteContext {
   plateChecker: PlateChecker;
   answerService: AnswerService | null;
   settings: RuntimeSettingsStore;
+  crawlQueue?: CrawlQueue;
 }
 
 /** Canonical `/health` body, used by both `/health` and `/api/health`. */
@@ -365,9 +369,16 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
 
     app.get('/stats', async () => engine.stats(config.indexFile));
 
-    app.get('/search', async (request) => {
+    app.get('/search', async (request, reply) => {
       const query = searchQuerySchema.parse(request.query);
-      return engine.search(query);
+      const controller = new AbortController();
+      const onClose = () => controller.abort();
+      reply.raw.once('close', onClose);
+      try {
+        return await engine.searchHybrid(query, controller.signal);
+      } finally {
+        reply.raw.off('close', onClose);
+      }
     });
 
     // --- Images ---------------------------------------------------------------
@@ -500,7 +511,7 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
       .union([z.string(), z.boolean()])
       .optional()
       .transform((v): 'normal' | 'deep' => {
-        if (v === undefined) return 'deep';
+        if (v === undefined) return 'normal';
         if (typeof v === 'boolean') return v ? 'deep' : 'normal';
         const s = v.trim().toLowerCase();
         if (s === 'deep' || s === 'true' || s === 'on' || s === '1') return 'deep';
@@ -517,6 +528,7 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
       preferPrimarySources: booleanParam(false),
       seekCounterEvidence: booleanParam(false),
       searchArchives: booleanParam(false),
+      stream: booleanParam(false),
       mode: searchModeSchema,
       /** Alias for `mode=deep` so `?deep=1` also works. */
       deep: booleanParam(false),
@@ -536,7 +548,7 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
     // configured web provider. Domain / IP / plate / calculation cards still
     // attach alongside the result list. With `tor=true`, clearnet search is
     // skipped and results come only from onion / Tor-directory sources.
-    app.get('/query', async (request, reply): Promise<UniversalQueryResponse> => {
+    app.get('/query', async (request, reply) => {
       const startedAt = performance.now();
       const finish = (payload: UniversalQueryResponse): UniversalQueryResponse => {
         const ms = roundMs(startedAt);
@@ -567,40 +579,59 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
       };
       const hasInvestigationOption = Object.values(investigation).some(Boolean);
       const mode = query.mode === 'deep' || query.deep ? 'deep' : 'normal';
-
-      // Plate primary may upsert into the index — keep that after search so
-      // this response never races a half-written plate-check document. Other
-      // primaries (domain / IP / calc) overlap with the web fan-out.
-      const searchPromise = runUniversalSearch({
-        query: query.q,
-        search: query,
-        engine,
-        config: config.answer,
-        web: query.web,
-        investigation: hasInvestigationOption ? investigation : undefined,
-        mode,
-        sourceType: query.sourceType,
-      });
       const note = classified.ambiguous
         ? { ambiguous: true, ...(classified.note ? { queryNote: classified.note } : {}) }
         : {};
-      if (classified.kind === 'plate') {
-        const envelope = await searchPromise;
-        const primary = await resolvePrimary(
-          classified,
-          config,
-          plateChecker,
-          engine,
-          request.ip,
-        );
-        return finish({ ...envelope, kind: classified.kind, primary, ...note });
-      }
-      const [envelope, primary] = await Promise.all([
-        searchPromise,
-        resolvePrimary(classified, config, plateChecker, engine, request.ip),
-      ]);
+      const wrap = (envelope: SearchEnvelope, primary: PrimaryResult | null = null): UniversalQueryResponse =>
+        ({ ...envelope, kind: classified.kind, primary, ...note });
+      const controller = new AbortController();
+      const onClose = () => controller.abort();
+      reply.raw.once('close', onClose);
 
-      return finish({ ...envelope, kind: classified.kind, primary, ...note });
+      const execute = async (onProgress?: (snapshot: SearchEnvelope) => void) => {
+        try {
+          const searchPromise = runUniversalSearch({
+            query: query.q,
+            search: query,
+            engine,
+            config: config.answer,
+            web: query.web,
+            investigation: hasInvestigationOption ? investigation : undefined,
+            mode,
+            sourceType: query.sourceType,
+            signal: controller.signal,
+            onProgress,
+          });
+          const primary = () => resolvePrimary(classified, config, plateChecker, engine, request.ip);
+          if (classified.kind === 'plate') {
+            return wrap(await searchPromise, await primary());
+          }
+          const [envelope, structured] = await Promise.all([searchPromise, primary()]);
+          return wrap(envelope, structured);
+        } finally {
+          reply.raw.off('close', onClose);
+        }
+      };
+      if (query.stream) {
+        const stream = new PassThrough();
+        const emit = (type: 'progress' | 'complete', result: UniversalQueryResponse) => {
+          if (!controller.signal.aborted) stream.write(`${JSON.stringify({ type, result })}\n`);
+        };
+        void execute((snapshot) => emit('progress', wrap(snapshot)))
+          .then((result) => {
+            endpointLatency.query.record(roundMs(startedAt));
+            emit('complete', result);
+          })
+          .catch((err: unknown) => {
+            request.log.error({ err }, 'progressive search failed');
+            if (!controller.signal.aborted) stream.write('{"type":"error","message":"Search did not complete"}\n');
+          })
+          .finally(() => stream.end());
+        return reply.header('cache-control', 'no-store, no-transform')
+          .header('x-accel-buffering', 'no')
+          .type('application/x-ndjson; charset=utf-8').send(stream);
+      }
+      return finish(await execute());
     });
 
     app.get('/tor/status', async (): Promise<TorStatus> => {
@@ -667,11 +698,18 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
       }
       const { q, fresh, urls, webOnly } = answerQuerySchema.parse(request.query);
       const startedAt = performance.now();
-      const result = await ctx.answerService.answer(q, { fresh, urls, webOnly });
-      const ms = roundMs(startedAt);
-      endpointLatency.answer.record(ms);
-      reply.header('server-timing', `answer;dur=${ms}`);
-      return result;
+      const controller = new AbortController();
+      const onClose = () => controller.abort();
+      reply.raw.once('close', onClose);
+      try {
+        const result = await ctx.answerService.answer(q, { fresh, urls, webOnly, signal: controller.signal });
+        const ms = roundMs(startedAt);
+        endpointLatency.answer.record(ms);
+        reply.header('server-timing', `answer;dur=${ms}`);
+        return result;
+      } finally {
+        reply.raw.off('close', onClose);
+      }
     });
 
     // --- Settings ---------------------------------------------------------
@@ -769,6 +807,12 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
       return doc;
     });
 
+    app.get('/documents/:id/revisions', async (request) => {
+      const { id } = idParam.parse(request.params);
+      if (!engine.has(id)) throw new HttpError(404, `No document with id "${id}"`);
+      return { revisions: engine.crawlHistory(id) };
+    });
+
     app.post('/documents', async (request, reply) => {
       const input = documentInputSchema.parse(request.body);
       const created = !input.id || !engine.has(input.id);
@@ -839,6 +883,31 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
       return runPlateCheck(plate, query);
     });
 
+    const scheduledUrl = z.string().trim().url().max(2048).refine((url) => {
+      try {
+        crawlUrlKey(url);
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'expected HTTP(S) URL without embedded credentials');
+    const scheduleSchema = crawlInputSchema.extend({
+      url: scheduledUrl,
+      intervalDays: z.coerce.number().int().min(1).max(90).default(7),
+    });
+    app.post('/crawl/jobs', async (request, reply) => {
+      if (!ctx.crawlQueue) throw new HttpError(404, 'scheduled crawls are disabled');
+      const { intervalDays, ...input } = scheduleSchema.parse(request.body);
+      const job = await ctx.crawlQueue.schedule(input, intervalDays);
+      if (!job) throw new HttpError(409, 'crawl queue is full');
+      return reply.code(202).send(job);
+    });
+    app.delete('/crawl/jobs', async (request) => {
+      if (!ctx.crawlQueue) throw new HttpError(404, 'scheduled crawls are disabled');
+      const { url } = z.object({ url: scheduledUrl }).parse(request.query);
+      return { removed: await ctx.crawlQueue.remove(url) };
+    });
+
     app.post('/crawl', async (request) => {
       const input = crawlInputSchema.parse(request.body);
       const result = await crawl(
@@ -856,7 +925,7 @@ export const apiRoutes = (ctx: RouteContext): FastifyPluginAsync => {
         {
           logger: app.log,
           onPage: (page) => {
-            engine.upsert(page);
+            engine.upsertCrawled(page);
           },
         },
       );

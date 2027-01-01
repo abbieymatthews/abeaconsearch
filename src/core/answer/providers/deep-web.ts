@@ -407,11 +407,12 @@ export class WikidataProvider implements WebSearchProvider {
 
   async search(query: string, limit: number, signal?: AbortSignal): Promise<WebResult[]> {
     const capped = Math.min(Math.max(limit, 1), 20);
-    const subject = query.trim().replace(/^"|"$/g, '').replace(/\s+(?:official website|official site|homepage)$/i, '').trim();
-    const navigation = /^[\p{L}\p{N}-]{2,80}$/u.test(subject) || subject !== query.trim();
+    const unquoted = query.trim().replace(/^"|"$/g, '');
+    const subject = unquoted.replace(/\s+(?:official website|official site|homepage)$/i, '').trim();
+    const navigation = /^[\p{L}\p{N}-]{2,80}$/u.test(subject) || subject !== unquoted;
     const url =
       'https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&language=en' +
-      `&uselang=en&type=item&limit=${capped}&search=${encodeURIComponent(navigation ? subject : query)}`;
+      `&uselang=en&type=item&limit=${capped}&search=${encodeURIComponent(subject)}`;
     const body = await getJson<{
       search?: Array<{
         id?: string;
@@ -419,7 +420,7 @@ export class WikidataProvider implements WebSearchProvider {
         description?: string;
         url?: string;
         concepturi?: string;
-        match?: { text?: string };
+        match?: { text?: string; language?: string };
       }>;
     }>(url, this.config, signal);
 
@@ -431,24 +432,42 @@ export class WikidataProvider implements WebSearchProvider {
           asHttpUrl(item.url) ||
           (item.id ? `https://www.wikidata.org/wiki/${item.id}` : undefined);
         if (!title || !url) return null;
-        return webHit(title, url, clip(item.description), { language: 'en' });
+        const hit = webHit(title, url, clip(item.description), { language: 'en' });
+        const matchedLabel = item.match?.text;
+        if (hit && item.id && /^Q\d+$/.test(item.id) && matchedLabel && item.label) {
+          hit.entityRecord = { id: item.id, label: item.label, matchedLabel, language: item.match?.language };
+        }
+        return hit;
       })
       .filter((hit): hit is WebResult => hit !== null);
-    if (navigation) {
-      const exact = (body.search ?? []).find((item) =>
-        /^Q\d+$/.test(item.id ?? '') &&
-        [item.label, item.match?.text].some((name) => name?.toLowerCase() === subject.toLowerCase()),
-      );
-      if (exact?.id) {
+    const exactMatches = (body.search ?? []).filter((item) =>
+      /^Q\d+$/.test(item.id ?? '') &&
+      [item.label, item.match?.text].some((name) => name?.normalize('NFKC').toLowerCase() === subject.normalize('NFKC').toLowerCase()),
+    );
+    if (exactMatches.length === 1) {
+      const exact = exactMatches[0]!;
+      const record = hits.find(({ entityRecord }) => entityRecord?.id === exact.id)?.entityRecord;
+      if (exact.id) {
         try {
+          type Localized = { language?: string; value?: string };
           const data = await getJson<{
-            entities?: Record<string, { claims?: { P856?: Array<{ rank?: string; mainsnak?: { datavalue?: { value?: string } } }> } }>;
+            entities?: Record<string, {
+              claims?: { P856?: Array<{ rank?: string; mainsnak?: { datavalue?: { value?: string } } }> };
+              labels?: Record<string, Localized>;
+              aliases?: Record<string, Localized[]>;
+            }>;
           }>(
-            'https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=claims&ids=' + exact.id,
+            `https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=${navigation ? 'claims%7C' : ''}labels%7Caliases&languages=en%7Ces%7Cfr%7Cde%7Cpt%7Cit%7Cja%7Czh%7Car&ids=${exact.id}`,
             this.config,
             signal,
           );
-          const claims = data.entities?.[exact.id]?.claims?.P856 ?? [];
+          const details = data.entities?.[exact.id];
+          if (record && details) {
+            record.names = [...Object.values(details.labels ?? {}), ...(details.aliases?.en ?? []).slice(0, 4)]
+              .flatMap((item) => typeof item?.value === 'string' && typeof item.language === 'string' ?
+                [{ text: item.value, language: item.language }] : []).slice(0, 16);
+          }
+          const claims = navigation ? details?.claims?.P856 ?? [] : [];
           const site = [...claims].filter((claim) => claim.rank !== 'deprecated')
             .sort((a, b) => Number(b.rank === 'preferred') - Number(a.rank === 'preferred'))
             .map((claim) => asHttpUrl(claim.mainsnak?.datavalue?.value))

@@ -3,6 +3,7 @@
  * of local-index and live-web retrieval. Shared with the web UI through the
  * `@core` path alias (type-only import, erased at build time).
  */
+import type { PublicEntityGraph } from '../entities/relationships.js';
 
 /** How much a source can be trusted, roughly. */
 export type TrustTier = 'official' | 'established' | 'community' | 'unverified';
@@ -36,6 +37,7 @@ export interface AnswerSource {
   trustReason: string;
   /** ISO timestamp: fetch time for web sources, last-updated for index docs. */
   retrievedAt: string;
+  publishedAt?: string;
   /** True when the page was fetched fresh during this request. */
   live: boolean;
   /** The extract from this source that supports the answer — or, when `usedInAnswer` is false, a plain note about why it wasn't usable. */
@@ -61,6 +63,8 @@ export interface AnswerClaim {
  * are the same thing.
  */
 export interface AnswerCandidate {
+  entityId: string;
+  identityConfidence: number;
   label: string;
   matchType: EntityMatchType;
   sourceIds: number[];
@@ -82,6 +86,7 @@ export interface AnswerResponse {
   claims: AnswerClaim[];
   /** Present only when the query looked like an identity search with more than one plausible, unmerged subject. */
   candidates?: AnswerCandidate[];
+  entityGraph?: PublicEntityGraph;
   sources: AnswerSource[];
   confidence: AnswerConfidence;
   confidenceReason: string;

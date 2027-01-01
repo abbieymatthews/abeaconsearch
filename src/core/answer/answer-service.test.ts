@@ -17,7 +17,7 @@ function engineWith(docs: Array<{ title: string; body: string; url?: string }>):
 
 const PENGUIN_DOC = {
   title: 'Penguins',
-  body: 'Penguins are flightless birds. They live almost exclusively in the Southern Hemisphere, especially around Antarctica. Their diet is mainly fish and krill.',
+  body: 'Penguins are flightless birds. Penguins live almost exclusively in the Southern Hemisphere, especially around Antarctica. Their diet is mainly fish and krill.',
   url: 'https://en.wikipedia.org/wiki/Penguin',
 };
 
@@ -80,7 +80,7 @@ describe('AnswerService', () => {
     expect(allowed.denied).toBeFalsy();
   });
 
-  it('generates an unverified knowledge answer when sources are missing but an LLM is configured', async () => {
+  it('does not call a configured model when no evidence was retrieved', async () => {
     const llm: LlmSynthesizer = {
       name: 'StubLLM',
       kind: 'llm-anthropic',
@@ -95,37 +95,34 @@ describe('AnswerService', () => {
       synthesizers: [llm],
     });
     const res = await service.answer('what is the airspeed of an unladen swallow');
-    expect(llm.weave).toHaveBeenCalled();
+    expect(llm.weave).not.toHaveBeenCalled();
     expect(res.denied).toBeFalsy();
-    expect(res.synthesizer).toBe('llm-anthropic');
-    expect(res.answer).toMatch(/11 m\/s/);
-    expect(res.answer).toMatch(/Unverified/i);
+    expect(res.synthesizer).toBe('extractive');
+    expect(res.answer).not.toMatch(/11 m\/s/);
+    expect(res.abstained).toBe(true);
     expect(res.confidence).toBe('none');
   });
 
-  it('retries when the LLM soft-refuses a grey-area topic', async () => {
-    const weave = vi
-      .fn()
-      .mockResolvedValueOnce("I'm sorry, but I can't help with that.")
-      .mockResolvedValueOnce('Psychedelic research expanded in the mid-20th century.');
+  it('drops unsupported generated statements even when they carry a real citation number', async () => {
+    const weave = vi.fn(async () => 'Penguins live almost exclusively in the Northern Hemisphere [1].');
     const llm = {
       name: 'StubLLM',
       kind: 'llm-openai' as const,
       configured: true,
       weave,
-      weaveRetry: vi.fn(async () => 'Psychedelic research expanded in the mid-20th century.'),
     };
     const service = new AnswerService({
-      engine: engineWith([]),
+      engine: engineWith([PENGUIN_DOC]),
       config: answerConfig(),
       userAgent: 'test',
       webSearch: null,
       synthesizers: [llm],
     });
-    const res = await service.answer('history of psychedelic research');
-    expect(llm.weaveRetry).toHaveBeenCalled();
-    expect(res.denied).toBeFalsy();
-    expect(res.answer).toMatch(/Psychedelic research/i);
+    const res = await service.answer('where do penguins live');
+    expect(weave).toHaveBeenCalledTimes(1);
+    expect(res.synthesizer).toBe('extractive');
+    expect(res.answer).not.toContain('Northern Hemisphere');
+    expect(res.answer).toContain('Southern Hemisphere');
   });
 
   it('weaves index extracts deterministically when no LLM is configured', async () => {
@@ -168,7 +165,7 @@ describe('AnswerService', () => {
       kind: 'llm-anthropic',
       configured: true,
       weave: vi.fn(
-        async ({ extracts }) => `Penguins live in the Southern Hemisphere [${extracts[0]?.id}].`,
+        async ({ extracts }) => `Penguins live almost exclusively in the Southern Hemisphere, especially around Antarctica [${extracts[0]?.id}].`,
       ),
     };
     const service = new AnswerService({
@@ -507,7 +504,7 @@ describe('identity / entity resolution', () => {
     expect(res.identityConfidence).toBeLessThan(0.5);
   });
 
-  it('corroboration from multiple independent exact-match sources raises confidence', async () => {
+  it('independent professional corroboration links matching names across sites', async () => {
     const webSearch: WebSearchProvider = {
       name: 'StubSearch',
       configured: true,
@@ -517,9 +514,9 @@ describe('identity / entity resolution', () => {
       ],
     };
     const bio1 =
-      'Abbiey Matthews is a software engineer who works on open-source search infrastructure.';
+      'Abbiey Matthews is a software engineer at Central Research Institute. This work focuses on open-source search infrastructure.';
     const bio2 =
-      'Abbiey Matthews, a software engineer, has contributed to several open-source search projects.';
+      'Abbiey Matthews is a software engineer at Central Research Institute who contributed to open-source search projects.';
     const service = new AnswerService({
       engine: engineWith([]),
       config: answerConfig({
@@ -536,8 +533,36 @@ describe('identity / entity resolution', () => {
       }),
     });
     const res = await service.answer('Abbiey Matthews');
-    expect(res.confidence === 'high' || res.confidence === 'medium').toBe(true);
+    expect(res.candidates).toBeUndefined();
+    expect(res.identityConfidence).toBeGreaterThan(0.9);
     expect(res.sources.filter((s) => s.usedInAnswer).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('keeps same-name professionals with incompatible affiliations out of joint synthesis', async () => {
+    const weave = vi.fn(async () => 'Alex Rivera holds both appointments [1][2].');
+    const service = new AnswerService({
+      engine: engineWith([
+        {
+          title: 'Alex Rivera - Northbridge',
+          url: 'https://northbridge.example/alex',
+          body: 'Alex Rivera is a professor at Northbridge University and teaches classical literature.',
+        },
+        {
+          title: 'Alex Rivera - Southfield',
+          url: 'https://southfield.example/alex',
+          body: 'Alex Rivera is a professor at Southfield University and teaches civil engineering.',
+        },
+      ]),
+      config: answerConfig(),
+      userAgent: 'test',
+      webSearch: null,
+      synthesizers: [{ kind: 'llm-openai', name: 'test', configured: true, weave }],
+    });
+    const res = await service.answer('Who is Alex Rivera?');
+    expect(weave).not.toHaveBeenCalled();
+    expect(res.claims).toEqual([]);
+    expect(res.candidates?.map(({ sourceIds }) => sourceIds)).toEqual([[1], [2]]);
+    expect(new Set(res.candidates?.map(({ entityId }) => entityId)).size).toBe(2);
   });
 
   it('flags conflicting sources with a search-gap note instead of silently picking one', async () => {

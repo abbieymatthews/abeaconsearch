@@ -46,29 +46,45 @@ export function addressIsPrivate(ip: string): boolean {
  * Resolve `hostname` and report whether it (or any address it resolves to) is a
  * loopback / private / link-local address. Used to block SSRF via the crawler.
  */
-export async function hostIsPrivate(hostname: string): Promise<boolean> {
-  const bare = hostname.replace(/^\[|\]$/g, '');
+export async function hostIsPrivate(hostname: string, signal?: AbortSignal | null): Promise<boolean> {
+  const bare = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
   if (isIP(bare)) return addressIsPrivate(bare);
-  if (bare === 'localhost' || bare.endsWith('.localhost')) return true;
+  if (bare === 'localhost' || bare.endsWith('.localhost') ||
+    bare === 'invalid' || bare.endsWith('.invalid')) return true;
+  if (signal?.aborted) return true;
+  let cancel: (() => void) | undefined;
   try {
-    const records = await lookup(bare, { all: true });
+    const request = lookup(bare, { all: true });
+    const records = signal ? await Promise.race([
+      request,
+      new Promise<never>((_resolve, reject) => {
+        cancel = () => reject(signal.reason);
+        signal.addEventListener('abort', cancel, { once: true });
+      }),
+    ]) : await request;
     return records.length === 0 || records.some((r) => addressIsPrivate(r.address));
   } catch {
     return true; // fail closed
+  } finally {
+    if (cancel) signal?.removeEventListener('abort', cancel);
   }
 }
 
 /** Follow redirects explicitly, checking every destination before sending a
  * request. DNS pinning at the connection layer remains a separate concern. */
-export function guardedFetch(fetchImpl: typeof fetch = fetch): typeof fetch {
+export function guardedFetch(
+  fetchImpl: typeof fetch = fetch,
+  options: { allowPrivateHosts?: boolean; beforeRequest?: (url: URL, signal?: AbortSignal | null) => Promise<void> } = {},
+): typeof fetch {
   return async (input, init) => {
     let target = new URL(input instanceof Request ? input.url : input.toString());
     for (let hop = 0; hop <= 5; hop++) {
       init?.signal?.throwIfAborted();
       if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password ||
-          await hostIsPrivate(target.hostname)) {
+          (!options.allowPrivateHosts && await hostIsPrivate(target.hostname, init?.signal))) {
         throw new Error('private, invalid or loopback redirect destination (blocked)');
       }
+      await options.beforeRequest?.(target, init?.signal);
       init?.signal?.throwIfAborted();
       const response = await fetchImpl(target.toString(), { ...init, redirect: 'manual' });
       if (![301, 302, 303, 307, 308].includes(response.status)) return response;

@@ -7,9 +7,13 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { LogController, type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import { createAnswerService } from '../core/answer/index.js';
 import type { Config } from '../core/config.js';
+import { CrawlQueue } from '../core/crawl-queue.js';
+import { crawl } from '../core/crawler.js';
+import { loadIdentityCalibration } from '../core/entities/confidence.js';
 import { createLogger, type Logger } from '../core/logger.js';
 import { createPlateChecker } from '../core/plate/index.js';
 import { RuntimeSettingsStore } from '../core/runtime-settings.js';
+import { httpSemanticModels } from '../core/search/semantic-index.js';
 import { PersistentEngine } from '../core/store.js';
 import { apiRoutes, healthPayload, registerErrorHandler, type RouteContext } from './routes.js';
 
@@ -157,6 +161,16 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       logger,
     });
 
+  if (config.semanticEmbedUrl && config.semanticEmbedModel) {
+    await engine.enableSemanticSearch(httpSemanticModels(
+      config.semanticEmbedUrl, config.semanticEmbedModel, config.semanticRerankUrl,
+    ), {
+      file: path.join(config.dataDir, 'semantic-index.json'),
+      modelKey: config.semanticEmbedModel,
+      onError: (error) => logger.warn({ err: error }, 'local semantic index persistence failed'),
+    });
+  }
+
   // Load any persisted settings overrides before anything reads `config` —
   // it mutates `config` (and its nested objects) in place, so every service
   // built below, and the rate-limit plugin registered next, sees the
@@ -284,7 +298,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     });
   }
 
-  const answerService = createAnswerService(config, { engine, logger });
+  const identityCalibration = config.answer.enabled && config.identityCalibrationFile
+    ? await loadIdentityCalibration(config.identityCalibrationFile) : undefined;
+  const answerService = createAnswerService(config, { engine, logger, identityCalibration });
   if (answerService) {
     // Index mutations must not keep serving a cached weave built on old docs.
     const notify = () => answerService.clearCache();
@@ -312,12 +328,36 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     }) as typeof engine.replaceAll;
   }
 
+  const crawlQueue = config.crawlQueueEnabled
+    ? new CrawlQueue(path.join(config.dataDir, 'crawl-queue.json'), async (input, signal) => {
+      const result = await crawl({
+        ...input,
+        maxPages: Math.min(input.maxPages ?? config.crawlMaxPages, config.crawlMaxPages),
+        userAgent: config.crawlUserAgent,
+        timeoutMs: config.crawlTimeoutMs,
+        delayMs: Math.max(250, config.crawlDelayMs),
+        concurrency: config.crawlConcurrency,
+        allowPrivateHosts: false,
+      }, {
+        signal,
+        logger,
+        onPage(page) {
+          if (!signal.aborted) engine.upsertCrawled(page, true);
+        },
+      });
+      await engine.flush();
+      return result.pages.length > 0;
+    }, logger)
+    : undefined;
+  await crawlQueue?.load();
+  app.addHook('onReady', async () => crawlQueue?.start());
   const ctx: RouteContext = {
     config,
     engine,
     settings,
     plateChecker: createPlateChecker(config),
     answerService,
+    crawlQueue,
   };
   await app.register(apiRoutes(ctx), { prefix: '/api' });
 
@@ -375,6 +415,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   app.decorate('engine', engine);
   app.decorate('appConfig', config);
   app.addHook('onClose', async () => {
+    await crawlQueue?.close();
     await engine.close();
   });
 

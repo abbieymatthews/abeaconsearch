@@ -243,6 +243,14 @@ describe('deep keyless providers', () => {
     expect(hits[0]?.url).toContain('wikidata.org');
   });
 
+  it('loads localized names for a uniquely matched Wikidata subject', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => input.toString().includes('wbgetentities')
+      ? jsonResponse({ entities: { Q42: { labels: { ja: { language: 'ja', value: 'ダグラス・アダムス' } } } } })
+      : jsonResponse({ search: [{ id: 'Q42', label: 'Douglas Adams', match: { text: 'Douglas Adams' } }] }));
+    const [hit] = await new WikidataProvider({ timeoutMs: 2_000, fetchImpl }).search('"Douglas Adams"', 5);
+    expect(hit?.entityRecord?.names).toEqual([{ text: 'ダグラス・アダムス', language: 'ja' }]);
+  });
+
   it('maps Internet Archive, Open Library, DOAJ, LoC, and Gutenberg', async () => {
     const archive = new InternetArchiveProvider({
       timeoutMs: 2000,

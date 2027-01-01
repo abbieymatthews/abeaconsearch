@@ -38,6 +38,16 @@ describe('extractReadable', () => {
       extractReadable('<html><body><main></main></body></html>', 'https://x.test/'),
     ).toBeNull();
   });
+
+  it('records JSON-LD publication metadata and does not index markup or advertisements', () => {
+    const doc = extractReadable(
+      `<html lang="fr-CA"><head><script type="application/ld+json">{"@graph":[{"@type":"NewsArticle","headline":"Un rapport","datePublished":"2025-02-03"}]}</script></head>
+      <body><article><div class="advertisement">Buy now</div><p>Le contenu du rapport.</p></article></body></html>`,
+      'https://x.test/report',
+    );
+    expect(doc).toMatchObject({ title: 'Un rapport', publishedAt: '2025-02-03T00:00:00.000Z',
+      language: 'fr-CA', body: 'Le contenu du rapport.' });
+  });
 });
 
 describe('fetchHtml', () => {

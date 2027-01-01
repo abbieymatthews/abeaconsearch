@@ -72,7 +72,7 @@ describe('classifyEntityMatch', () => {
       'Local carpentry services.',
     );
     expect(result.type).toBe('exact');
-    expect(result.candidateName).toBe('maiz gustavo');
+    expect(result.candidateName).toBe('Maiz Gustavo');
   });
 
   it('classifies a different specific named entity as "different", not a weak match', () => {
@@ -136,7 +136,7 @@ describe('clusterCandidates', () => {
     expect(clusters.every((c) => c.sourceIds.length === 1)).toBe(true);
   });
 
-  it('clusters multiple sources that share an identical normalized candidate name', () => {
+  it('keeps multiple sources with identical names distinct without professional evidence', () => {
     const sources = [
       {
         id: 1,
@@ -152,8 +152,8 @@ describe('clusterCandidates', () => {
       },
     ];
     const clusters = clusterCandidates(sources);
-    expect(clusters).toHaveLength(1);
-    expect(clusters[0]?.sourceIds.sort()).toEqual([1, 2]);
+    expect(clusters).toHaveLength(2);
+    expect(new Set(clusters.map((cluster) => cluster.entityId)).size).toBe(2);
   });
 
   it('sorts clusters with an exact match first', () => {

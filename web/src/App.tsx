@@ -958,7 +958,7 @@ function SearchView({
       });
   }, []);
 
-  const searchReady = Boolean(result && result.query === answerQuery);
+  const searchReady = !loading && Boolean(result && result.query === answerQuery);
   const citedUrls =
     result && result.query === answerQuery
       ? result.results.map((hit) => hit.url).filter((url): url is string => Boolean(url))
@@ -1024,6 +1024,7 @@ function SearchView({
         : webMode === 'off'
           ? 'off'
           : undefined;
+    let hasProgress = false;
     api
       .query(
         {
@@ -1041,6 +1042,11 @@ function SearchView({
           ...resultFilters,
         },
         controller.signal,
+        (partial) => {
+          if (seq !== searchSeq.current || controller.signal.aborted) return;
+          hasProgress = true;
+          setResult(partial);
+        },
       )
       .then((res) => {
         if (seq !== searchSeq.current || controller.signal.aborted) return;
@@ -1049,7 +1055,7 @@ function SearchView({
       })
       .catch((err: unknown) => {
         if (seq !== searchSeq.current || controller.signal.aborted) return;
-        setResult(null);
+        if (!hasProgress) setResult(null);
         setError(err instanceof Error ? err.message : 'Search failed');
       })
       .finally(() => {
@@ -1143,8 +1149,7 @@ function SearchView({
     [currentResult?.sourceTypeFacets],
   );
 
-  // Always show the answer card when we have prose — including knowledge
-  // fallbacks (confidence "none") and the narrow deny-list response.
+  // Keep evidence gaps visible alongside the search results.
   const answerHasProse = Boolean(
     currentAnswer &&
     (currentAnswer.denied ||
@@ -1339,6 +1344,18 @@ function SearchView({
                 <strong>Queries tried:</strong> {currentResult.queriesTried.join(' · ')}
               </p>
             )}
+            {currentResult.queryAnalysis?.entities.length ? (
+              <p>
+                <strong>Possible subjects:</strong>{' '}
+                {currentResult.queryAnalysis.entities.map(({ name, kind }) => `${name} (${kind})`).join(' · ')}
+              </p>
+            ) : null}
+            {currentResult.counts && (
+              <p>
+                <strong>Candidate counts:</strong> {currentResult.counts.retrieved} retrieved ·{' '}
+                {currentResult.counts.deduplicated} distinct · {currentResult.counts.eligible} eligible
+              </p>
+            )}
             {currentResult.diagnostics.length > 0 && (
               <div className="source-status" aria-label="Search source status">
                 {currentResult.diagnostics.map((item) => (
@@ -1359,7 +1376,7 @@ function SearchView({
         <p className="search__status" role="status">
           {torMode
             ? 'Searching onion sources over Tor…'
-            : 'Searching the web…'}
+            : hits.length > 0 ? 'Checking additional sources…' : 'Searching the web…'}
         </p>
       )}
 
@@ -1566,6 +1583,7 @@ function SearchView({
               {hit.publishedAt && (
                 <time dateTime={hit.publishedAt}>{relativeTime(hit.publishedAt, region)}</time>
               )}
+              {hit.documentVerifiedAt && <span className="result__source">Original retrieved</span>}
               <span className="result__source">
                 {hit.origin === 'web' ? `Web · ${hit.provider}` : hit.provider}
               </span>
@@ -1573,6 +1591,17 @@ function SearchView({
             </div>
             {hit.rankReasons && hit.rankReasons.length > 0 && (
               <p className="result__rank-reasons">Ranked for: {hit.rankReasons.join(' · ')}</p>
+            )}
+            {(hit.rankFeatures || (hit.providers?.length ?? 0) > 1) && (
+              <details className="result__evidence">
+                <summary>Ranking and discovery details</summary>
+                {hit.providers && <p>Found by {hit.providers.join(', ')}</p>}
+                {hit.rankFeatures && (
+                  <p>{Object.entries(hit.rankFeatures).map(([name, score]) =>
+                    `${name.replace(/([A-Z])/g, ' $1').toLowerCase()} ${Math.round(score * 100)}%`,
+                  ).join(' · ')}</p>
+                )}
+              </details>
             )}
           </li>
         ))}
@@ -2624,8 +2653,8 @@ function AnswerCard({
             <>
               <p className="answer__body">{data.answer}</p>
               <ol className="answer__candidates">
-                {data.candidates.map((candidate, i) => (
-                  <li key={i} className="answer__candidate">
+                {data.candidates.map((candidate) => (
+                  <li key={candidate.entityId} className="answer__candidate">
                     <div className="answer__candidate-head">
                       <strong>{candidate.label}</strong>
                       {MATCH_LABEL[candidate.matchType] && (
@@ -2638,6 +2667,19 @@ function AnswerCard({
                       {citationsVisible ? candidate.summary : stripCitations(candidate.summary)}{' '}
                       {candidate.sourceIds.map((id) => cite(id))}
                     </p>
+                    {data.entityGraph?.edges.some((edge) => edge.from === candidate.entityId) && (
+                      <details className="result__evidence">
+                        <summary>Documented professional context</summary>
+                        <ul>
+                          {data.entityGraph.edges.filter((edge) => edge.from === candidate.entityId).map((edge) => (
+                            <li key={edge.to}>
+                              {data.entityGraph?.nodes.find((node) => node.id === edge.to)?.label}{' '}
+                              {edge.evidence.map(({ sourceId }) => cite(sourceId))}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
                   </li>
                 ))}
               </ol>
@@ -2697,6 +2739,7 @@ function AnswerCard({
                     <span>
                       {source.live ? 'fetched ' : 'indexed '}
                       {relativeTime(source.retrievedAt, region)}
+                      {source.publishedAt && <> · published <time dateTime={source.publishedAt}>{relativeTime(source.publishedAt, region)}</time></>}
                     </span>
                   </div>
                   <div className="answer__source-why">{source.trustReason}</div>

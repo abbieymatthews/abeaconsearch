@@ -1,7 +1,9 @@
 import * as cheerio from 'cheerio';
 import { DEFAULT_USER_AGENT, type AnswerConfig } from '../../config.js';
 import { fetchWithTimeout } from '../../http.js';
+import { CompaniesHouseProvider } from './companies-house.js';
 import { createDeepKeylessProviders } from './deep-web.js';
+import { ExaSearchProvider } from './exa.js';
 import { createLongtailProviders } from './longtail-web.js';
 
 export interface WebProviderSpec {
@@ -25,6 +27,14 @@ export interface WebResult {
   language?: string;
   region?: string;
   fileType?: string;
+  /** A structured catalog match (discovery evidence, not verified biography). */
+  entityRecord?: {
+    id: string;
+    label: string;
+    matchedLabel: string;
+    language?: string;
+    names?: { text: string; language: string }[];
+  };
 }
 
 export interface WebSearchProvider {
@@ -498,6 +508,8 @@ export function describeWebProviders(
   };
   const brave = new BraveSearchProvider(config.braveApiKey, providerConfig);
   const tavily = new TavilySearchProvider(config.tavilyApiKey, providerConfig);
+  const exa = new ExaSearchProvider(config.exaApiKey, config.fetchTimeoutMs, fetchImpl);
+  const companiesHouse = new CompaniesHouseProvider(config.companiesHouseApiKey, config.fetchTimeoutMs, fetchImpl);
   const searxng = new SearxngProvider(config.searxngUrl, providerConfig);
   const mojeek = new MojeekSearchProvider(config.mojeekApiKey, providerConfig);
   const keyless = config.keylessWebSearch !== false;
@@ -527,6 +539,20 @@ export function describeWebProviders(
       missingEnv: ['TAVILY_API_KEY'],
       provider: tavily.configured ? tavily : null,
       tier: 'fast',
+    },
+    {
+      id: 'exa',
+      label: exa.name,
+      missingEnv: ['EXA_API_KEY'],
+      provider: exa.configured ? exa : null,
+      tier: 'fast',
+    },
+    {
+      id: 'companies_house',
+      label: companiesHouse.name,
+      missingEnv: ['COMPANIES_HOUSE_API_KEY'],
+      provider: companiesHouse.configured ? companiesHouse : null,
+      tier: 'deep',
     },
     {
       id: 'searxng',

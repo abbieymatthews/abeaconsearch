@@ -1,12 +1,30 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { recogniseWithModel } from '../entities/recognition.js';
 import {
   detectIntent,
+  describeQuery,
+  documentedAliasVariants,
   queryVariants,
   quotedPhrases,
+  specialistNeeds,
   spellingVariant,
   wantsDeepWebSources,
   wantsLongtailSources,
 } from './intent.js';
+
+it('uses a trained model span to select specialists without trusting generated entity names', async () => {
+  const query = 'History of Acme';
+  const fetchImpl = vi.fn<typeof fetch>(async () => Response.json([
+    { entity_group: 'ORG', score: 0.98, start: 11, end: 15, word: 'Not in the query' },
+    { entity_group: 'PER', score: 0.99, start: 11, end: 99 },
+  ]));
+  const model = await recogniseWithModel('http://127.0.0.1:8082/', query, undefined, fetchImpl);
+  expect(specialistNeeds(query, detectIntent(query), [], model)).toMatchObject({
+    named: true, kind: 'organisation', subject: 'Acme',
+  });
+  expect(await recogniseWithModel('http://127.0.0.1:8082/', 'private@example.org', undefined, fetchImpl)).toEqual([]);
+  expect(fetchImpl).toHaveBeenCalledOnce();
+});
 
 describe('detectIntent for research questions', () => {
   it('routes technical, legal, cyber, psychology, and government questions as questions', () => {
@@ -104,6 +122,39 @@ describe('wantsDeepWebSources', () => {
 });
 
 describe('automatic retrieval strategy', () => {
+  it('recognises initials, accents and typed entity kinds without replacing the original query', () => {
+    expect(describeQuery('  J. P. García-López  ')).toMatchObject({
+      original: '  J. P. García-López  ',
+      normalized: 'J. P. García-López',
+      entities: [{ name: 'J. P. García-López', kind: 'person', score: expect.any(Number) }],
+    });
+    expect(queryVariants('J. P. García-López', 'person')).toContain('J. P. Garcia-Lopez');
+    for (const [query, kind] of [
+      ['Musée de Grenoble', 'institution'],
+      ['Great Barrier Reef City', 'location'],
+      ['Nikon Z8 camera', 'product'],
+      ['Redwood Foundation', 'organisation'],
+    ] as const) expect(describeQuery(query).entities[0]?.kind).toBe(kind);
+  });
+
+  it('reuses a documented catalog alias only if the matched label identifies one catalog record', () => {
+    const hit = {
+      title: 'Samuel Clemens',
+      url: 'https://www.wikidata.org/wiki/Q1',
+      entityRecord: { id: 'Q1', label: 'Samuel Clemens', matchedLabel: 'Mark Twain' },
+    };
+    expect(documentedAliasVariants('Mark Twain', [hit])).toEqual(['"Samuel Clemens"']);
+    expect(documentedAliasVariants('Mark Twain', [
+      hit, { ...hit, entityRecord: { ...hit.entityRecord, id: 'Q2' } },
+    ])).toEqual([]);
+    expect(documentedAliasVariants('Mark Twain', [{
+      ...hit,
+      entityRecord: { ...hit.entityRecord, names: [
+        { text: '马克·吐温', language: 'zh' }, { text: 'Mark Twain', language: 'en' },
+      ] },
+    }], 'zh-CN')).toEqual(['"马克·吐温"', '"Samuel Clemens"']);
+  });
+
   it('treats technical keywords as topics rather than names', () => {
     expect(detectIntent('ai hackbot')).toBe('general');
     expect(queryVariants('ai hackbot', 'general')[0]).toBe('ai hackbot');

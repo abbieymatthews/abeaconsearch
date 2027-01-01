@@ -3,6 +3,7 @@ import path from 'node:path';
 import MiniSearch from 'minisearch';
 import { highlight, makeSnippet, normalizeWhitespace, slugify, tokenize } from './text.js';
 import { quotedPhrases } from './search/intent.js';
+import { SemanticIndex, semanticText, type SemanticModels, type SemanticPersistence } from './search/semantic-index.js';
 import { roundMs } from './timing.js';
 import type {
   BeaconDocument,
@@ -51,6 +52,7 @@ export interface SearchEngineEvents {
  * documents kept alongside so results can carry snippets and metadata.
  */
 export class SearchEngine {
+  private semantic?: SemanticIndex;
   private mini: MiniSearch<IndexedDoc>;
   private readonly docs = new Map<string, BeaconDocument>();
   private readonly onChange?: () => void;
@@ -101,6 +103,15 @@ export class SearchEngine {
     return [...this.docs.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
+  enableSemanticSearch(models: SemanticModels, persistence?: SemanticPersistence) {
+    this.semantic = new SemanticIndex(models, persistence);
+    return this.semantic.load((id) => this.docs.get(id));
+  }
+
+  flushSemanticIndex(): Promise<void> {
+    return this.semantic?.flush() ?? Promise.resolve();
+  }
+
   /** Insert or replace a document. Returns the stored document. */
   upsert(input: DocumentInput): BeaconDocument {
     const now = new Date().toISOString();
@@ -116,9 +127,12 @@ export class SearchEngine {
       source: input.source,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
+      publishedAt: input.publishedAt,
+      language: input.language,
     };
 
     if (existing) this.mini.discard(id);
+    this.semantic?.remove(id);
     this.docs.set(id, doc);
     this.sequence.set(id, this.nextSequence++);
     this.mini.add(this.toIndexed(doc));
@@ -130,12 +144,14 @@ export class SearchEngine {
     if (!this.docs.has(id)) return false;
     this.mini.discard(id);
     this.docs.delete(id);
+    this.semantic?.remove(id);
     this.sequence.delete(id);
     this.onChange?.();
     return true;
   }
 
   clear(): void {
+    this.semantic?.clear();
     this.docs.clear();
     this.sequence.clear();
     this.nextSequence = 0;
@@ -145,6 +161,7 @@ export class SearchEngine {
 
   /** Replace the entire index contents (used when loading a snapshot). */
   replaceAll(documents: BeaconDocument[]): void {
+    this.semantic?.clear();
     this.docs.clear();
     this.sequence.clear();
     this.nextSequence = 0;
@@ -155,6 +172,70 @@ export class SearchEngine {
     }
     this.mini.addAll([...this.docs.values()].map((doc) => this.toIndexed(doc)));
     this.onChange?.();
+  }
+
+  async searchHybrid(query: SearchQuery, signal?: AbortSignal): Promise<SearchResponse> {
+    const semantic = this.semantic;
+    if (!semantic || !query.q.trim() || this.size === 0 || query.sort !== 'relevance' ||
+      quotedPhrases(query.q).length > 0 || query.combineWith === 'AND' || !query.allowPartialMatch ||
+      query.offset >= 1000) return this.search(query);
+    const started = performance.now();
+    const candidateLimit = Math.max(60, query.offset + query.limit);
+    const deadline = AbortSignal.timeout(2500);
+    const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const eligible = [...this.docs.values()].filter((doc) =>
+      (!query.source || doc.source === query.source) && query.tags.every((tag) => doc.tags.includes(tag)),
+    );
+    const semanticWork = semantic.nearest(query.q.trim(), eligible, (id) => this.get(id), candidateLimit, bounded)
+      .catch(() => []);
+    const lexical = this.search({ ...query, offset: 0, limit: candidateLimit });
+    const vectorIds = await semanticWork;
+    if (!vectorIds.length) return { ...lexical, offset: query.offset, limit: query.limit,
+      tookMs: roundMs(started), hits: lexical.hits.slice(query.offset, query.offset + query.limit) };
+
+    const scores = new Map<string, number>();
+    for (const list of [lexical.hits.map(({ id }) => id), vectorIds]) {
+      list.forEach((id, index) => scores.set(id, (scores.get(id) ?? 0) + 1 / (60 + index + 1)));
+    }
+    const currentDocs = new Map(eligible.map((doc) => [doc.id, doc]));
+    const ranked = [...scores.entries()].sort((a, b) => b[1] - a[1])
+      .filter(([id]) => this.docs.get(id) === currentDocs.get(id));
+    if (semantic.models.rerank && ranked.length > 1 && !bounded.aborted) {
+      const top = ranked.slice(0, Math.min(50, ranked.length));
+      try {
+        const reranked = await semantic.models.rerank(query.q, top.map(([id]) => {
+          const doc = currentDocs.get(id);
+          return doc ? semanticText(doc) : '';
+        }), bounded);
+        if (reranked.length === top.length && reranked.every(Number.isFinite)) {
+          const sorted = top.map((entry, i) => ({ entry, score: reranked[i] ?? 0 }))
+            .sort((a, b) => b.score - a.score).map(({ entry }) => entry);
+          ranked.splice(0, top.length, ...sorted);
+        }
+      } catch {
+        // Keep the fused ordering if the optional model is unavailable.
+      }
+    }
+    const terms = tokenize(query.q);
+    const lexicalById = new Map(lexical.hits.map((hit) => [hit.id, hit]));
+    const facets = { tags: {} as Record<string, number>, sources: {} as Record<string, number> };
+    const hits = ranked.flatMap(([id, score]): SearchHit[] => {
+      const doc = this.docs.get(id);
+      if (!doc || currentDocs.get(id) !== doc) return [];
+      for (const tag of doc.tags) facets.tags[tag] = (facets.tags[tag] ?? 0) + 1;
+      if (doc.source) facets.sources[doc.source] = (facets.sources[doc.source] ?? 0) + 1;
+      const hit = lexicalById.get(id);
+      if (hit) return [{ ...hit, score }];
+      return [{
+        id, score, terms, title: highlight(doc.title, terms), url: doc.url, tags: doc.tags,
+        source: doc.source, snippet: highlight(makeSnippet(doc.body, terms), terms),
+      }];
+    });
+    return {
+      ...lexical, facets, total: hits.length, suggestion: undefined,
+      limit: query.limit, offset: query.offset, tookMs: roundMs(started),
+      hits: hits.slice(query.offset, query.offset + query.limit),
+    };
   }
 
   search(query: SearchQuery, options: { combineWith?: 'AND' | 'OR' } = {}): SearchResponse {

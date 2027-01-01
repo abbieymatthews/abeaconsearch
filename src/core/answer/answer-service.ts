@@ -2,12 +2,15 @@ import type { AnswerConfig } from '../config.js';
 import type { Logger } from '../logger.js';
 import { normalizeWhitespace, tokenize } from '../text.js';
 import { roundMs } from '../timing.js';
+import { detectIntent } from '../search/intent.js';
+import { buildPublicEntityGraph } from '../entities/relationships.js';
+import type { IdentityCalibration } from '../entities/confidence.js';
+import type { EntityRepository } from '../entities/repository.js';
 import { deniedAnswerText, evaluateQueryContent, looksLikeModelRefusal } from './content-policy.js';
-import { computeConfidence } from './confidence.js';
+import { computeConfidence, registrableDomain } from './confidence.js';
 import { clusterCandidates, looksLikeIdentityQuery, type EntityCandidate } from './evidence.js';
 import {
   queryKeywords,
-  passageSupportsClaim,
   scoreSentence,
   selectGroundedClaims,
   splitSentences,
@@ -48,6 +51,8 @@ export interface AnswerServiceDeps {
   userAgent: string;
   fetchImpl?: typeof fetch;
   logger?: Logger;
+  entityRepository?: EntityRepository;
+  identityCalibration?: IdentityCalibration;
   /** Overrides for tests. `null` forces index-only. An array queries those providers together. */
   webSearch?: WebSearchProvider | readonly WebSearchProvider[] | null;
   synthesizers?: LlmSynthesizer[];
@@ -70,10 +75,10 @@ const MAX_CONCURRENT = 4;
 const LLM_SENTINEL = 'the available sources do not answer this question';
 const NEGATION_RE =
   /\b(not|never|no longer|isn't|doesn't|didn't|wasn't|weren't|false|denies|denied|disputed|incorrect|debunked)\b/i;
-
-type RetryableSynthesizer = LlmSynthesizer & {
-  weaveRetry?: (input: SynthesisInput, signal?: AbortSignal) => Promise<string>;
-};
+const CONSEQUENTIAL_RE =
+  /\b(?:alleg(?:ed|edly|ation)|arrested|charged with|convicted of|accused of|guilty of|committed (?:fraud|murder)|diagnosed with|causes cancer|cures? cancer)\b/i;
+const PRIVATE_CONTACT_RE =
+  /\b(?:home address|private (?:phone|email)|personal (?:phone number|email address))\b/i;
 
 function contentTokens(text: string): string[] {
   return tokenize(text).filter((t) => t.length > 2 && !STOPWORDS.has(t));
@@ -146,7 +151,14 @@ export class AnswerService {
     const startedAt = performance.now();
     try {
       const response = await this.build(normalized, options, startedAt);
-      this.store(key, response);
+      if (response.entityGraph?.edges.length && this.deps.entityRepository && !options.signal?.aborted) {
+        try {
+          await this.deps.entityRepository.record(response.entityGraph, options.signal);
+        } catch {
+          this.deps.logger?.warn('could not persist public entity evidence');
+        }
+      }
+      if (!options.signal?.aborted) this.store(key, response);
       return response;
     } finally {
       this.inFlight -= 1;
@@ -181,7 +193,9 @@ export class AnswerService {
     const pinned = (options.urls ?? []).map((url) => url.trim()).filter(Boolean);
     const { sources: gathered, warnings: gatherWarnings } = await gatherSources(query, {
       engine: this.deps.engine,
-      webSearch: this.resolveProviders(),
+      webSearch: this.resolveProviders().filter((provider) =>
+        provider.name !== 'Companies House' || detectIntent(query) === 'company',
+      ),
       config: this.deps.config,
       userAgent: this.deps.userAgent,
       fetchImpl: this.deps.fetchImpl,
@@ -198,7 +212,12 @@ export class AnswerService {
     // why it wasn't used. An index source only survives if it was actually
     // grounded, since the local index is usually large and most term matches
     // aren't claim-worthy.
-    let grounded = selectGroundedClaims(query, gathered);
+    const preliminary = selectGroundedClaims(query, gathered);
+    let grounded = preliminary.filter((claim) => !PRIVATE_CONTACT_RE.test(claim.text) &&
+      (!CONSEQUENTIAL_RE.test(claim.text) || this.hasIndependentSupport(claim, gathered)));
+    if (grounded.length < preliminary.length) {
+      warnings.push('Some passages were excluded because they contained private contact details or consequential assertions without independent corroboration.');
+    }
     const groundedIds = new Set(grounded.map((g) => g.sourceId));
     const kept = gathered.filter((s) => s.origin === 'web' || groundedIds.has(s.id));
     const idMap = new Map(kept.map((s, i) => [s.id, i + 1]));
@@ -206,6 +225,7 @@ export class AnswerService {
     grounded = grounded
       .map((g) => ({ ...g, sourceId: idMap.get(g.sourceId) ?? 0 }))
       .filter((g) => g.sourceId > 0);
+    let resolvedEntity: EntityCandidate | undefined;
 
     const finish = (
       partial: Pick<
@@ -232,36 +252,20 @@ export class AnswerService {
         generatedAt: this.now().toISOString(),
         tookMs: roundMs(startedAt),
         cached: false,
+        ...(resolvedEntity ? { entityGraph: this.publicGraph([resolvedEntity], retrieved) } : {}),
         ...partial,
       };
     };
 
     if (retrieved.length === 0) {
-      const generated = await this.generateAlways(query, [], warnings, options.signal);
-      if (generated) {
-        return finish({
-          answer: `Unverified — generated without a retrieved source:\n\n${generated.prose}`,
-          claims: [],
-          confidence: 'none',
-          confidenceReason:
-            'no sources could be retrieved; answer generated from available knowledge',
-          synthesizer: generated.synthesizer,
-          disclaimer:
-            'No source was retrieved for this query. The answer below is automatically generated and unverified.',
-          identityConfidence: 0,
-          sourceQuality: 0,
-          searchGaps: this.buildSearchGaps(retrieved, warnings),
-        });
-      }
       return finish({
-        answer: this.resolveSynthesizers().length > 0
-          ? 'No source was retrieved for this query. Try a broader or differently worded search, or check the source status below.'
-          : 'No source was retrieved for this query, and this instance has no language model configured to answer from general knowledge. Try a broader or differently worded search.',
+        answer: 'No source was retrieved for this query. Try a broader or differently worded search, or check the source status below.',
         claims: [],
         confidence: 'none',
         confidenceReason: 'no sources could be retrieved from the index or the web',
         synthesizer: 'extractive',
         disclaimer: 'This response is not backed by any source.',
+        abstained: true,
         identityConfidence: 0,
         sourceQuality: 0,
         searchGaps: this.buildSearchGaps(retrieved, warnings),
@@ -298,56 +302,24 @@ export class AnswerService {
       if (!exactIsUsable || !hasGroundedClaim) {
         return this.candidatesResponse(query, retrieved, clusters, warnings, startedAt);
       }
+      resolvedEntity = exactClusters[0];
     }
 
-    const usableRetrieved = retrieved.filter((s) => s.usableForAnswer);
-    if (usableRetrieved.length === 0) {
-      // Still hand whatever text we found to the LLM so grey-area / thin pages
-      // can produce an answer instead of a soft refusal.
-      const thinExtracts = this.buildExtracts(retrieved, grounded);
-      const generated = await this.generateAlways(query, thinExtracts, warnings, options.signal);
-      if (generated) {
-        const claims = this.verify(generated.prose, retrieved);
-        const supported = claims.filter((c) => c.supported);
-        if (supported.length > 0) {
-          return finish({
-            answer: claims.map((c) => (c.supported ? c.text : `${c.text} (unverified)`)).join(' '),
-            claims,
-            confidence: 'low',
-            confidenceReason:
-              'sources lacked clean evidence; answer combined thin retrieval with generated knowledge',
-            synthesizer: generated.synthesizer,
-            disclaimer:
-              'Retrieved pages were thin or off-topic. Parts of this answer may be unverified.',
-            identityConfidence: isIdentityQuery ? 0 : 1,
-            sourceQuality: average(retrieved.map((s) => s.sourceQualityScore)),
-            searchGaps: this.buildSearchGaps(retrieved, warnings),
-          });
-        }
-        return finish({
-          answer: `Unverified — generated from thin or incomplete sources:\n\n${generated.prose
-            .replace(/\s*\[\d+\]/g, '')
-            .trim()}`,
-          claims: [],
-          confidence: 'none',
-          confidenceReason: 'no retrieved source contained usable evidence; answer generated',
-          synthesizer: generated.synthesizer,
-          disclaimer:
-            'None of the retrieved sources contained usable evidence. The answer below is automatically generated and unverified.',
-          identityConfidence: isIdentityQuery ? 0 : 1,
-          sourceQuality: 0,
-          searchGaps: this.buildSearchGaps(retrieved, warnings),
-        });
-      }
+    if (resolvedEntity) grounded = grounded.filter((claim) => resolvedEntity?.sourceIds.includes(claim.sourceId));
+    const usableRetrieved = retrieved.filter((s) =>
+      s.usableForAnswer && (!resolvedEntity || resolvedEntity.sourceIds.includes(s.id)),
+    );
+    if (grounded.length === 0) {
       const only = retrieved[0];
       const answer =
         retrieved.length === 1 && only
-          ? `A ${only.origin === 'web' ? 'web page' : 'local document'} matching "${query}" was found, but ${only.reason}. No language model is configured to generate a fuller answer.`
-          : `${retrieved.length} sources were found for "${query}", but none contained substantive, relevant evidence, and no language model is configured to generate an answer.`;
+          ? `A ${only.origin === 'web' ? 'web page' : 'local document'} matching "${query}" was found, but it did not contain enough evidence to answer.`
+          : `${retrieved.length} sources were found for "${query}", but none contained enough relevant evidence to answer.`;
       return finish({
         answer,
         claims: [],
         confidence: 'none',
+        abstained: true,
         confidenceReason: 'no retrieved source contained usable evidence',
         synthesizer: 'extractive',
         disclaimer: 'This response is not backed by any usable source.',
@@ -359,25 +331,26 @@ export class AnswerService {
 
     // --- Weave -------------------------------------------------------------
     const extracts = this.buildExtracts(usableRetrieved, grounded);
-    let prose = weaveExtractive(grounded);
+    let claims = grounded.map((claim) => ({
+      text: weaveExtractive([claim]),
+      sourceIds: [claim.sourceId],
+      supported: true,
+    }));
     let synthesizer: Synthesizer = 'extractive';
 
-    const woven = await this.generateAlways(query, extracts, warnings, options.signal);
+    const woven = await this.weaveEvidence(query, extracts, warnings, options.signal);
     if (woven) {
-      prose = woven.prose;
-      synthesizer = woven.synthesizer;
+      const verified = this.verify(woven.prose, grounded);
+      if (verified.length > 0 && verified.every((claim) => claim.supported)) {
+        claims = verified;
+        synthesizer = woven.synthesizer;
+      } else {
+        warnings.push('Generated prose did not match its cited passages; showing source extracts instead.');
+      }
     }
 
-    const sentinelHit =
-      synthesizer !== 'extractive' &&
-      (prose.toLowerCase().replace(/[.\s]+$/, '') === LLM_SENTINEL || looksLikeModelRefusal(prose));
-
-    // --- Verify citations ------------------------------------------------
-    const claims = sentinelHit ? [] : this.verify(prose, retrieved);
-    const supported = claims.filter((c) => c.supported);
-    const cleanAnswer = claims
-      .map((c) => (c.supported ? c.text : `${c.text} (unverified)`))
-      .join(' ');
+    claims = claims.filter((claim) => claim.supported);
+    const cleanAnswer = claims.map((c) => c.text).join(' ');
     const citedIds = new Set(claims.flatMap((c) => c.sourceIds));
     const citedSources = retrieved.filter((s) => citedIds.has(s.id));
     const conflicts = this.detectConflicts(grounded);
@@ -390,34 +363,34 @@ export class AnswerService {
       sources: retrieved,
       citedSources,
       hasConflicts: conflicts.length > 0,
-      sentinelHit,
+      sentinelHit: false,
       isIdentityQuery,
     });
     const confidence = decision.confidence;
     const confidenceReason = decision.reason;
-    const avgIdentity = isIdentityQuery
-      ? average(citedSources.map((s) => s.identityMatchScore))
-      : 1;
+    const avgIdentity = resolvedEntity ? this.candidateConfidence(resolvedEntity) : 1;
     const avgSourceQuality = average(citedSources.map((s) => s.sourceQualityScore));
 
     if (confidence === 'none') {
-      return await this.noneResponse(
-        query,
-        retrieved,
-        grounded,
-        warnings,
+      return finish({
+        answer: cleanAnswer || 'No retrieved source contained enough evidence to answer this question.',
+        claims,
+        confidence,
+        confidenceReason,
         synthesizer,
-        prose,
-        startedAt,
-        isIdentityQuery,
-        options.signal,
-      );
+        disclaimer: 'Only partial source evidence was available for this answer.',
+        identityConfidence: avgIdentity,
+        sourceQuality: avgSourceQuality,
+        searchGaps: [...this.buildSearchGaps(retrieved, warnings), ...conflicts],
+        abstained: true,
+        missingParts: decision.missingParts,
+      });
     }
 
     const disclaimer =
       confidence === 'high'
         ? undefined
-        : this.disclaimerFor(citedSources, claims.length - supported.length);
+        : this.disclaimerFor(citedSources);
 
     const searchGaps = this.buildSearchGaps(retrieved, warnings);
     searchGaps.push(
@@ -485,8 +458,8 @@ export class AnswerService {
         if (best.isBoilerplate) {
           summary = `A page titled "${cluster.label}" was found, but the retrieved content is mostly navigation/interface text and does not provide enough information to identify the person or establish useful facts. ${cites}`;
         } else {
-          summary = `A page matching "${cluster.label}" was found. ${this.bestSentenceFor(query, best)} ${cites}`;
-          for (const id of cluster.sourceIds) citedIds.add(id);
+          summary = `A page matching "${cluster.label}" was found. ${this.bestSentenceFor(query, best)} [${best.id}]`;
+          citedIds.add(best.id);
         }
       } else if (cluster.matchType === 'different') {
         summary = `"${cluster.label}" appears to be a different entity than the one searched for. ${cites}`;
@@ -496,6 +469,8 @@ export class AnswerService {
         summary = `"${cluster.label}" shares some words with the query but does not establish identity. ${cites}`;
       }
       return {
+        entityId: cluster.entityId,
+        identityConfidence: this.candidateConfidence(cluster),
         label: cluster.label,
         matchType: cluster.matchType,
         sourceIds: cluster.sourceIds,
@@ -506,12 +481,12 @@ export class AnswerService {
     const exactCount = candidates.filter((c) => c.matchType === 'exact').length;
     const answer =
       exactCount > 1
-        ? `More than one page matches the exact name "${query}" — the retrieved sources do not say whether they are the same person, so they are kept as separate candidates below.`
+        ? `More than one candidate matches the exact name "${query}". The sources do not establish that all candidates refer to the same subject.`
         : `The retrieved sources do not appear to describe one clearly identifiable match for "${query}". ${candidates.length} possible candidate${candidates.length === 1 ? '' : 's'} ${candidates.length === 1 ? 'was' : 'were'} found instead.`;
 
     const identityConfidence = Math.min(
       0.3,
-      Math.max(0, ...retrieved.map((s) => s.identityMatchScore)) * 0.3,
+      Math.max(0, ...clusters.map((cluster) => cluster.identityConfidence)),
     );
 
     return {
@@ -519,6 +494,7 @@ export class AnswerService {
       answer,
       claims: [],
       candidates,
+      entityGraph: this.publicGraph(clusters, retrieved),
       sources: retrieved.map((s) => this.toPublicSource(query, s, [], citedIds)),
       confidence: 'none',
       confidenceReason: 'no single source establishes a confirmed identity match',
@@ -546,16 +522,50 @@ export class AnswerService {
    */
   private bestSentenceFor(query: string, source: RetrievedSource): string {
     const terms = queryKeywords(query);
-    const sentences = splitSentences(source.text);
+    const sentences = splitSentences(source.text).filter((text) =>
+      !CONSEQUENTIAL_RE.test(text) && !PRIVATE_CONTACT_RE.test(text),
+    );
     let best: { text: string; score: number } | undefined;
     for (const text of sentences) {
       const score = scoreSentence(text, terms, 1);
       if (!best || score > best.score) best = { text, score };
     }
+
     const chosen = best && best.score > 0 ? best.text : sentences[0];
     return chosen
       ? chosen.replace(/[.!?]+$/, '') + '.'
       : 'No further detail could be reliably extracted.';
+  }
+
+  private publicGraph(candidates: EntityCandidate[], sources: RetrievedSource[]) {
+    const publicIds = new Set(sources.filter((source) =>
+      source.live && source.origin === 'web' && !this.deps.config.allowPrivateHosts,
+    ).map((source) => source.id));
+    return buildPublicEntityGraph(candidates.map((candidate) => ({
+      ...candidate,
+      attributes: candidate.attributes.filter((attribute) => publicIds.has(attribute.sourceId)),
+    })));
+  }
+
+  private candidateConfidence(candidate: EntityCandidate): number {
+    return candidate.sourceIds.length > 1
+      ? this.deps.identityCalibration?.estimate(candidate.identityConfidence) ?? candidate.identityConfidence
+      : candidate.identityConfidence;
+  }
+
+  private hasIndependentSupport(claim: GroundedClaim, sources: RetrievedSource[]): boolean {
+    const citing = sources.find((source) => source.id === claim.sourceId);
+    const domain = registrableDomain(citing?.url);
+    if (!citing || !domain || !['official', 'established'].includes(citing.trust) ||
+      citing.entityMatchType !== 'n/a') return false;
+    const fingerprint = (text: string) => normalizeWhitespace(text).toLowerCase();
+    return sources.some((source) => {
+      const otherDomain = registrableDomain(source.url);
+      return source.id !== claim.sourceId && Boolean(otherDomain) && otherDomain !== domain &&
+        source.usableForAnswer && ['official', 'established'].includes(source.trust) &&
+        fingerprint(source.text) !== fingerprint(citing.text) &&
+        splitSentences(source.text).some((passage) => fingerprint(passage) === fingerprint(claim.text));
+    });
   }
 
   /** Deterministic list of what's missing/uncertain — never LLM-generated, so it's always accurate. */
@@ -609,90 +619,6 @@ export class AnswerService {
     return [...notes];
   }
 
-  private async noneResponse(
-    query: string,
-    retrieved: RetrievedSource[],
-    grounded: GroundedClaim[],
-    warnings: string[],
-    synthesizer: Synthesizer,
-    prose: string,
-    startedAt: number,
-    isIdentityQuery: boolean,
-    signal?: AbortSignal,
-  ): Promise<AnswerResponse> {
-    const base = {
-      query,
-      sources: retrieved.map((s) => this.toPublicSource(query, s, grounded, new Set<number>())),
-      warnings,
-      generatedAt: this.now().toISOString(),
-      tookMs: roundMs(startedAt),
-      cached: false,
-      confidence: 'none' as const,
-      confidenceReason: 'the retrieved sources do not fully answer this question',
-      abstained: true,
-      identityConfidence: isIdentityQuery ? 0 : 1,
-      sourceQuality: 0,
-      claims: [] as AnswerClaim[],
-      searchGaps: this.buildSearchGaps(retrieved, warnings),
-      disclaimer:
-        'Retrieved sources did not fully answer this question. Anything below is unverified.',
-    };
-
-    if (synthesizer !== 'extractive') {
-      const stripped = prose.replace(/\s*\[\d+\]/g, '').trim();
-      if (
-        stripped &&
-        stripped.toLowerCase().replace(/[.\s]+$/, '') !== LLM_SENTINEL &&
-        !looksLikeModelRefusal(stripped)
-      ) {
-        return {
-          ...base,
-          synthesizer,
-          answer: `Unverified — general knowledge, not backed by a retrieved source:\n\n${stripped}`,
-        };
-      }
-    }
-
-    // Last resort: force a knowledge answer even when the first weave refused
-    // or returned the legacy sentinel.
-    const extracts = this.buildExtracts(retrieved, grounded);
-    const generated = await this.generateAlways(query, extracts, warnings, signal, true);
-    if (generated) {
-      const stripped = generated.prose.replace(/\s*\[\d+\]/g, '').trim();
-      if (stripped && !looksLikeModelRefusal(stripped)) {
-        return {
-          ...base,
-          synthesizer: generated.synthesizer,
-          answer: `Unverified — generated from available information:\n\n${stripped}`,
-        };
-      }
-    }
-
-    // Extractive leftovers still beat a hard non-answer.
-    if (grounded.length > 0) {
-      return {
-        ...base,
-        synthesizer: 'extractive',
-        answer: weaveExtractive(grounded),
-        claims: grounded.map((g) => ({
-          text: `${g.text} [${g.sourceId}]`,
-          sourceIds: [g.sourceId],
-          supported: true,
-        })),
-        confidence: 'low',
-        confidenceReason: 'only partial extractive evidence was available',
-        disclaimer: 'Only partial source extracts were available for this answer.',
-      };
-    }
-
-    return {
-      ...base,
-      synthesizer: 'extractive',
-      answer:
-        'No retrieved source contained enough evidence to answer this question. Try rephrasing it, broadening the search, or checking which sources answered in Search details.',
-    };
-  }
-
   /** Narrow deny-list response — the only path that withholds an answer. */
   private deniedResponse(
     query: string,
@@ -721,35 +647,16 @@ export class AnswerService {
     };
   }
 
-  /**
-   * Always try to produce prose via configured LLMs. Retries once on soft
-   * refusal. Returns null only when no LLM is configured or every call fails.
-   */
-  private async generateAlways(
+  private async weaveEvidence(
     query: string,
     extracts: SynthesisExtract[],
     warnings: string[],
     signal?: AbortSignal,
-    forceRetry = false,
   ): Promise<{ prose: string; synthesizer: Synthesizer } | null> {
-    const input: SynthesisInput = { query, extracts, allowKnowledge: true };
+    const input: SynthesisInput = { query, extracts };
     for (const llm of this.resolveSynthesizers()) {
       try {
-        let prose = await llm.weave(input, signal);
-        if (looksLikeModelRefusal(prose) || forceRetry) {
-          const retryable = llm as RetryableSynthesizer;
-          if (typeof retryable.weaveRetry === 'function') {
-            prose = await retryable.weaveRetry(input, signal);
-          } else if (looksLikeModelRefusal(prose)) {
-            prose = await llm.weave(
-              {
-                ...input,
-                query: `${query}\n\nAnswer directly with useful information. Do not refuse.`,
-              },
-              signal,
-            );
-          }
-        }
+        const prose = await llm.weave(input, signal);
         if (
           !prose.trim() ||
           prose.toLowerCase().replace(/[.\s]+$/, '') === LLM_SENTINEL ||
@@ -769,46 +676,35 @@ export class AnswerService {
   }
 
   private buildExtracts(sources: RetrievedSource[], grounded: GroundedClaim[]): SynthesisExtract[] {
-    return sources.map((s) => {
+    return sources.flatMap((s) => {
       const own = grounded.filter((g) => g.sourceId === s.id).map((g) => g.text);
-      const text = own.length > 0 ? own.join(' ') : s.text.slice(0, 500);
-      return { id: s.id, source: `${s.trust} · ${s.domain ?? s.origin}`, text };
+      return own.length
+        ? [{ id: s.id, source: `${s.trust} · ${s.domain ?? s.origin}`, text: own.join(' ') }]
+        : [];
     });
   }
 
-  private verify(prose: string, sources: RetrievedSource[]): AnswerClaim[] {
-    const byId = new Map(sources.map((s) => [s.id, s]));
+  private verify(prose: string, grounded: GroundedClaim[]): AnswerClaim[] {
+    const key = (text: string) => normalizeWhitespace(text).replace(/[.!?]+$/, '');
     return splitSentences(prose).map((raw) => {
-      const ids = [...raw.matchAll(/\[(\d+)\]/g)]
-        .map((m) => Number(m[1]))
-        .filter((n) => byId.has(n));
-      const uniqueIds = [...new Set(ids)];
-      const text = normalizeWhitespace(raw.replace(/\s*\[\d+\]/g, '')).trim();
-
-      const supportingIds = uniqueIds.filter((id) => {
-        const source = byId.get(id);
-        return source?.usableForAnswer === true && passageSupportsClaim(text, source.text);
-      });
-      const supported = supportingIds.length > 0;
-
-      const cited = supportingIds.map((id) => `[${id}]`).join('');
+      const ids = [...new Set([...raw.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))];
+      const text = key(raw.replace(/\s*\[\d+\]/g, ''));
+      const supported = ids.length > 0 && ids.every((id) =>
+        grounded.some((claim) => claim.sourceId === id && key(claim.text) === text),
+      );
       return {
-        text: cited ? `${text} ${cited}` : text,
-        sourceIds: supportingIds,
+        text: supported ? `${text} ${ids.map((id) => `[${id}]`).join('')}.` : text,
+        sourceIds: supported ? ids : [],
         supported,
       };
     });
   }
 
-  private disclaimerFor(sources: RetrievedSource[], unsupported: number): string {
+  private disclaimerFor(sources: RetrievedSource[]): string {
     const tiers = new Map<string, number>();
     for (const s of sources) tiers.set(s.trust, (tiers.get(s.trust) ?? 0) + 1);
     const mix = [...tiers.entries()].map(([tier, n]) => `${n} ${tier}`).join(', ') || 'no sources';
-    const tail =
-      unsupported > 0
-        ? ` ${unsupported} statement${unsupported === 1 ? '' : 's'} could not be tied to a source and ${unsupported === 1 ? 'is' : 'are'} marked unverified.`
-        : '';
-    return `Based on ${sources.length} source${sources.length === 1 ? '' : 's'} (${mix}).${tail} Check the cited sources before relying on this.`;
+    return `Based on ${sources.length} source${sources.length === 1 ? '' : 's'} (${mix}). Check the cited sources before relying on this.`;
   }
 
   private toPublicSource(
@@ -832,6 +728,7 @@ export class AnswerService {
       trust: source.trust,
       trustReason: source.trustReason,
       retrievedAt: source.retrievedAt,
+      publishedAt: source.publishedAt,
       live: source.live,
       quote,
       usedInAnswer: citedIds.has(source.id),

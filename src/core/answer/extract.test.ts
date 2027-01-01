@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { focusSourceText, passageSupportsClaim, selectGroundedClaims, splitSentences, weaveExtractive } from './extract.js';
+import { describe, expect, it, vi } from 'vitest';
+import { extractPublicDocument, focusSourceText, passageSupportsClaim, selectGroundedClaims, splitSentences, weaveExtractive } from './extract.js';
 import type { RetrievedSource } from './retrieval.js';
 
 function source(
@@ -23,6 +23,45 @@ function source(
     ...partial,
   };
 }
+
+it('extracts PDF metadata and text through the configured Tika service without giving it a fetch URL', async () => {
+  const fetchImpl = vi.fn(async () => new Response('%PDF-1.7', {
+    headers: { 'content-type': 'application/pdf' },
+  }));
+  const tikaFetch = vi.fn<typeof fetch>(async () => new Response(JSON.stringify([
+    { 'dc:title': 'A historical census', 'dcterms:issued': '1922-03-01', 'X-TIKA:content': '\nCounts for the 1921 census.\n' },
+  ])));
+  const result = await extractPublicDocument('https://archive.example/census.pdf', {
+    userAgent: 'Beacon', timeoutMs: 500, fetchImpl, tikaFetch, tikaUrl: 'http://127.0.0.1:9998',
+  });
+  expect(tikaFetch).toHaveBeenCalledWith('http://127.0.0.1:9998/rmeta/text',
+    expect.objectContaining({ method: 'PUT', body: expect.any(Uint8Array), redirect: 'error' }));
+  expect(result).toMatchObject({ document: {
+    title: 'A historical census', body: 'Counts for the 1921 census.', publishedAt: '1922-03-01T00:00:00.000Z',
+  } });
+});
+
+  it('accepts Firecrawl passages only when present verbatim in the already fetched public original', async () => {
+    const url = 'https://gazette.example/report';
+    const verified = 'The gazette published a complete register of the historical survey.';
+    const invented = 'The gazette credited a different author who was not in the original.';
+    const fetchImpl: typeof fetch = async () => new Response(
+      `<title>Historical survey</title><main>Overview</main><section>${verified}</section>`,
+      { headers: { 'content-type': 'text/html' } },
+    );
+    const firecrawlFetch = vi.fn<typeof fetch>(async () => Response.json({
+      success: true, data: { markdown: `${invented}\n\n${verified}`, metadata: { sourceURL: url } },
+    }));
+    const options = { userAgent: 'Beacon', timeoutMs: 500, fetchImpl, firecrawlFetch, firecrawlApiKey: 'fixture' };
+    expect(await extractPublicDocument(url, options)).toMatchObject({ document: { body: 'Overview' } });
+    expect(firecrawlFetch).not.toHaveBeenCalled();
+    expect(await extractPublicDocument(url, { ...options, firecrawlAllowedHosts: ['gazette.example'] }))
+      .toMatchObject({ document: { body: verified }, finalUrl: url });
+    expect(firecrawlFetch).toHaveBeenCalledOnce();
+    expect(await extractPublicDocument(`${url}?token=private`, { ...options, firecrawlAllowedHosts: ['gazette.example'] }))
+      .toMatchObject({ document: { body: 'Overview' } });
+    expect(firecrawlFetch).toHaveBeenCalledOnce();
+  });
 
 describe('splitSentences', () => {
   it('splits on sentence boundaries but keeps abbreviations and initials together', () => {

@@ -351,7 +351,11 @@ export const api = {
    * The universal box: classifies `q` and, alongside the usual local search,
    * attaches a structured "primary" result (domain / IP / calculation / plate).
    */
-  query(params: SearchParams, signal?: AbortSignal): Promise<UniversalQueryResponse> {
+  async query(
+    params: SearchParams,
+    signal?: AbortSignal,
+    onProgress?: (result: UniversalQueryResponse) => void,
+  ): Promise<UniversalQueryResponse> {
     const qs = new URLSearchParams();
     qs.set('q', params.q);
     appendCommonParams(qs, params);
@@ -359,8 +363,43 @@ export const api = {
     if (params.investigation?.preferPrimarySources) qs.set('preferPrimarySources', 'true');
     if (params.investigation?.seekCounterEvidence) qs.set('seekCounterEvidence', 'true');
     if (params.investigation?.searchArchives) qs.set('searchArchives', 'true');
-    // Tor searches can legitimately take a while; everything else should
-    // either answer or fail well before this.
+    if (onProgress && !params.tor) {
+      qs.set('stream', 'true');
+      const deadline = AbortSignal.timeout(30_000);
+      const response = await fetch(apiUrl(`/api/query?${qs.toString()}`), {
+        signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+      });
+      if (!response.ok) {
+        throw new Error(errorMessage(await response.json().catch(() => null), response.status));
+      }
+      if (!response.headers.get('content-type')?.includes('application/x-ndjson')) {
+        return await response.json() as UniversalQueryResponse;
+      }
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error('Search response did not contain a stream');
+      const decoder = new TextDecoder();
+      let buffer = '';
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) throw new Error('Search stream ended before completion');
+          buffer += decoder.decode(value, { stream: true });
+          let newline: number;
+          while ((newline = buffer.indexOf('\n')) !== -1) {
+            const message = JSON.parse(buffer.slice(0, newline)) as
+              | { type: 'progress' | 'complete'; result: UniversalQueryResponse }
+              | { type: 'error'; message: string };
+            buffer = buffer.slice(newline + 1);
+            if (message.type === 'error') throw new Error(message.message);
+            if (message.type === 'complete') return message.result;
+            if (message.type === 'progress') onProgress(message.result);
+          }
+        }
+      } finally {
+        await reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+      }
+    }
     return request<UniversalQueryResponse>(`/api/query?${qs.toString()}`, { signal }, 30_000);
   },
   suggest(q: string, signal?: AbortSignal, limit?: number): Promise<SuggestResponse> {

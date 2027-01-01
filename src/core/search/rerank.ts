@@ -5,9 +5,11 @@ import {
   isSeoMegaDomain,
   type SourceType,
 } from './source-type.js';
-import type { DisplayHit, SearchIntent, SearchMode } from './types.js';
+import type { DisplayHit, RankingFeatures, SearchIntent, SearchMode } from './types.js';
 import { tokenize } from '../text.js';
 import { isPrimarySource } from './primary-source.js';
+import { containsName } from '../entities/resolution.js';
+import { significantTokens } from './relevance.js';
 
 export interface RankableHit {
   hit: DisplayHit;
@@ -15,6 +17,8 @@ export interface RankableHit {
   domain?: string;
   /** ISO date when known (index updatedAt, archive capture year, etc.). */
   publishedAt?: string;
+  semanticRelevance?: number;
+  corroboration?: number;
 }
 
 export interface RerankedHit extends RankableHit {
@@ -93,11 +97,31 @@ function typeBonus(type: SourceType): { bonus: number; reason: string } {
   }
 }
 
+const WEIGHTS: Record<keyof RankingFeatures, number> = {
+  entityMatch: 0.30,
+  semanticRelevance: 0.25,
+  exactKeyword: 0.15,
+  authority: 0.10,
+  corroboration: 0.10,
+  contentQuality: 0.05,
+  freshness: 0.05,
+};
+
+function weightedScore(features: RankingFeatures): number {
+  let total = 0;
+  let weight = 0;
+  for (const key of Object.keys(WEIGHTS) as Array<keyof RankingFeatures>) {
+    const value = features[key];
+    if (value === undefined || !Number.isFinite(value)) continue;
+    total += WEIGHTS[key] * Math.max(0, Math.min(1, value));
+    weight += WEIGHTS[key];
+  }
+  return weight > 0 ? total / weight : 0;
+}
+
 /**
- * Re-score merged hits so indie domains, primary sources, archives and older
- * pages are not drowned by large SEO properties. Every adjustment is recorded
- * in `rankReasons` for the UI. Starts from the existing lexical score so
- * domain quality is not double-counted.
+ * Rank only on observable features. Missing semantic similarity and
+ * corroboration are not inferred from provider repetition or publisher size.
  */
 export function rerankHits(
   items: RankableHit[],
@@ -106,6 +130,8 @@ export function rerankHits(
 ): RerankedHit[] {
   const now = options.now ?? new Date();
   const mode = options.mode ?? 'deep';
+  const terms = significantTokens(query);
+  const entityQuery = options.intent === 'person' || options.intent === 'company';
   const ranked: RerankedHit[] = items.map((item) => {
     const sourceType = classifySourceType({
       url: item.hit.url,
@@ -113,14 +139,25 @@ export function rerankHits(
       provider: item.hit.provider,
     });
     const reasons: string[] = [];
-    let score = item.hit.score;
-    if (options.intent === 'person' && hasName(query, item.plainTitle)) {
-      score += 1.5;
-      reasons.push('full name in title');
-    }
+    const snippet = item.hit.snippet.replace(/<[^>]+>/g, ' ');
+    const tokens = tokenize(`${item.plainTitle} ${snippet}`);
+    const titleTokens = new Set(tokenize(item.plainTitle));
+    const all = new Set(tokens);
+    const exact = terms.length ? terms.reduce((sum, term) =>
+      sum + (titleTokens.has(term) ? 1 : all.has(term) ? 0.6 : 0), 0) / terms.length : 0;
+    const nameInTitle = entityQuery && (containsName(item.plainTitle, query) || hasName(query, item.plainTitle));
+    if (nameInTitle) reasons.push('full name in title');
+    const features: RankingFeatures = {
+      entityMatch: entityQuery ? (nameInTitle ? 1 : containsName(snippet, query) || hasName(query, snippet) ? 0.65 : 0) : undefined,
+      semanticRelevance: item.semanticRelevance,
+      exactKeyword: exact * 0.75 + Math.min(1, Math.max(0, item.hit.score) / 9) * 0.25,
+      corroboration: item.corroboration,
+      contentQuality: snippet.length > 0 ? Math.min(0.95, 0.45 + new Set(tokenize(snippet)).size / 60) : undefined,
+    };
 
     const domain = item.domain ?? item.hit.domain;
     const primary = isPrimarySource(query, item.hit.url);
+    let firstParty = primary;
     // A brand/organisation homepage should not lose to papers mentioning its name.
     const name = query.trim().toLowerCase().replace(/\s+(?:official website|official site|homepage)$/, '');
     if (/^[a-z0-9-]{2,40}$/.test(name) && item.hit.url && tokenize(item.plainTitle).includes(name)) {
@@ -129,7 +166,7 @@ export function rerankHits(
         const host = url.hostname.toLowerCase().replace(/^www\./, '');
         const suffix = host.slice(name.length + 1);
         if (host.startsWith(`${name}.`) && /^(?:com|org|net|gov|edu|io|au|uk|[a-z]{2}|(?:com|org|gov|edu|co)\.[a-z]{2})$/.test(suffix) && url.pathname === '/' && !url.search) {
-          score += 5;
+          firstParty = true;
           reasons.push('homepage domain matches the search term');
         }
       } catch {
@@ -137,26 +174,27 @@ export function rerankHits(
       }
     }
     if (primary) {
-      score += 3;
       reasons.push('first-party documentation or standard for this query');
     }
+    if (firstParty) features.authority = 1;
+    let penalty = 0;
     if (mode === 'deep') {
       const typed = typeBonus(sourceType);
-      score += typed.bonus;
+      features.authority ??= 0.25 + typed.bonus / 2.4;
       reasons.push(typed.reason);
       if (isIndieDomain(domain)) {
-        score += 0.55;
         reasons.push('small / independent domain');
       }
       if (isSeoMegaDomain(domain)) {
-        score -= 1.15;
+        penalty += 0.12;
         reasons.push('large SEO site demoted');
       }
     }
-
-    if (item.hit.origin === 'index' && mode === 'deep') {
-      score += 0.25;
-      reasons.push('local index');
+    const repeated = terms.length > 0 && tokens.length >= 12 &&
+      terms.some((term) => tokens.filter((token) => token === term).length >= Math.max(6, tokens.length * 0.3));
+    if (repeated) {
+      penalty += 0.15;
+      reasons.push('repetitive keyword stuffing demoted');
     }
 
     const freshness = freshnessBonus(
@@ -165,19 +203,23 @@ export function rerankHits(
       options.intent ?? 'general',
       now,
     );
-    score += freshness.bonus;
     if (freshness.reason) reasons.push(freshness.reason);
+    if (RECENCY_QUERY_RE.test(query) || freshness.reason) {
+      features.freshness = (Math.max(-0.2, Math.min(1.1, freshness.bonus)) + 0.2) / 1.3;
+    }
 
     if (mode === 'deep' && !freshness.reason && !RECENCY_QUERY_RE.test(query) && !primary) {
       const age = ageBonus(item.publishedAt ?? item.hit.updatedAt, now.getUTCFullYear());
-      score += age.bonus;
+      if (age.bonus) features.freshness = Math.min(1, age.bonus);
       if (age.reason) reasons.push(age.reason);
     }
 
+    const score = weightedScore(features) + (firstParty ? 0.35 : 0) - penalty;
     const nextHit: DisplayHit & { sourceType: SourceType; rankReasons: string[]; score: number } = {
       ...item.hit,
       sourceType,
       rankReasons: reasons,
+      rankFeatures: features,
       score: Number(score.toFixed(4)),
     };
     return {

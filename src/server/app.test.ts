@@ -48,6 +48,26 @@ describe('HTTP API', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  it('retains scheduled crawl versions across restart and purges them on deletion', async () => {
+    const engine = app.engine;
+    const original = { title: 'Schedule', url: 'https://archive.example/schedule', tags: [], body: 'First edition' };
+    const { id } = engine.upsertCrawled(original, true);
+    engine.upsertCrawled(original, true);
+    engine.upsertCrawled({ ...original, body: 'Second edition' }, true);
+    await engine.flush();
+    const encoded = encodeURIComponent(id);
+    const history = await app.inject({ method: 'GET', url: `/api/documents/${encoded}/revisions` });
+    expect(history.statusCode).toBe(200);
+    expect(history.json().revisions.map((doc: { body: string }) => doc.body)).toEqual(['First edition']);
+    const reopened = new PersistentEngine({ indexFile: app.appConfig.indexFile });
+    await reopened.load();
+    expect(reopened.crawlHistory(id).map(({ body }) => body)).toEqual(['First edition']);
+    const deleted = await app.inject({ method: 'DELETE', url: `/api/documents/${encoded}` });
+    expect(deleted.statusCode).toBe(204);
+    await reopened.load();
+    expect(reopened.crawlHistory(id)).toEqual([]);
+  });
+
   it('validates image filters and parses false without truthiness coercion', async () => {
     const mock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
       Response.json(String(url).includes('commons') ? {} : {results: [{
@@ -367,13 +387,13 @@ describe('HTTP API', () => {
     });
   });
 
-  it('searches all source tiers by default while allowing normal mode opt-out', async () => {
+  it('uses adaptive retrieval by default without requiring deep mode', async () => {
     const standard = await app.inject({
       method: 'GET',
       url: '/api/query?q=exoplanet&web=off',
     });
     expect(standard.statusCode).toBe(200);
-    expect(standard.json().mode).toBe('deep');
+    expect(standard.json().mode).toBe('normal');
 
     const normal = await app.inject({
       method: 'GET',
@@ -381,6 +401,17 @@ describe('HTTP API', () => {
     });
     expect(normal.statusCode).toBe(200);
     expect(normal.json().mode).toBe('normal');
+  });
+
+  it('serves the same final result over the opt-in progressive transport', async () => {
+    const response = await app.inject('/api/query?q=exoplanet&web=off&stream=true');
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toContain('application/x-ndjson');
+    const messages = response.body.trim().split('\n').map((line) => JSON.parse(line));
+    expect(messages).toEqual([{
+      type: 'complete',
+      result: expect.objectContaining({ query: 'exoplanet', results: [], mode: 'normal' }),
+    }]);
   });
 
   it('supports deep mode and its legacy alias on the universal query endpoint', async () => {

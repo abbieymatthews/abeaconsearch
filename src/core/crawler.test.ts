@@ -73,6 +73,35 @@ describe('crawl', () => {
     expect(onPage).toHaveBeenCalledTimes(3);
   });
 
+  it('keeps the first copy of a near-duplicate article despite fetch order', async () => {
+    const article = Array.from({ length: 100 }, (_, i) => `item${i} measured by the survey`).join(
+      ' ',
+    );
+    const amended = article.replace('item20 measured', 'item20 verified');
+    const sources: Record<string, string> = {
+      '/': '<html><title>Survey catalogue</title><main><a href="/original">Original</a> <a href="/copy">Copy</a></main></html>',
+      '/original': `<html><title>Official survey</title><main>${article}</main></html>`,
+      '/copy': `<html><title>Survey repost</title><main>${amended}</main></html>`,
+    };
+    let finishOriginal!: () => void;
+    const originalReady = new Promise<void>((resolve) => {
+      finishOriginal = resolve;
+    });
+    const fetchImpl: typeof fetch = async (input) => {
+      const path = new URL(input.toString()).pathname;
+      if (path === '/robots.txt') return new Response('', { status: 404 });
+      if (path === '/original') await originalReady;
+      if (path === '/copy') finishOriginal();
+      return htmlResponse(sources[path]!);
+    };
+    const result = await crawl({ ...baseOptions, url: 'https://site.test/' }, { fetchImpl });
+    expect(result.pages.map(({ url }) => url)).toContain('https://site.test/original');
+    expect(result.skipped).toContainEqual({
+      url: 'https://site.test/copy',
+      reason: 'near-duplicate document',
+    });
+  });
+
   it('records fetch errors', async () => {
     const result = await crawl(
       { ...baseOptions, url: 'https://site.test/missing' },
@@ -106,5 +135,32 @@ describe('crawl', () => {
     const result = await crawl({ ...baseOptions, url: 'https://site.test/' }, { fetchImpl });
     expect(result.skipped.some((s) => s.url === 'https://site.test/about')).toBe(true);
     expect(result.pages.some((p) => p.url === 'https://site.test/about')).toBe(false);
+  });
+
+  it('checks the destination robots policy before following a cross-origin redirect', async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url === 'https://site.test/robots.txt') return new Response('', { status: 404 });
+      if (url === 'https://other.test/robots.txt') {
+        return new Response('User-agent: *\nDisallow: /restricted');
+      }
+      if (url === 'https://site.test/') {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://other.test/restricted' },
+        });
+      }
+      throw new Error('unexpected request');
+    });
+    const result = await crawl(
+      { ...baseOptions, url: 'https://site.test/', sameOriginOnly: false },
+      { fetchImpl },
+    );
+    expect(result.skipped).toEqual([
+      { url: 'https://site.test/', reason: 'blocked by robots.txt' },
+    ]);
+    expect(fetchImpl.mock.calls.map(([input]) => input)).not.toContain(
+      'https://other.test/restricted',
+    );
   });
 });

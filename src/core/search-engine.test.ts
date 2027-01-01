@@ -1,5 +1,9 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { SearchEngine } from './search-engine.js';
+import { PersistentEngine } from './store.js';
 import type { SearchQuery } from './types.js';
 
 function q(overrides: Partial<SearchQuery> = {}): SearchQuery {
@@ -39,6 +43,54 @@ function seed(engine: SearchEngine): void {
     source: 'blog',
   });
 }
+
+it('fuses semantic and lexical results, reranks, and invalidates deleted vectors', async () => {
+  const engine = new SearchEngine();
+  engine.upsert({ id: 'lexical', title: 'Car maintenance', tags: [], body: '' });
+  engine.upsert({ id: 'semantic', title: 'Automotive servicing', tags: [], body: '' });
+  engine.upsert({ id: 'other', title: 'Bird species', tags: [], body: '' });
+  engine.enableSemanticSearch({
+    embed: async (texts) => texts.map((text) => /Car|Automotive|car/.test(text) ? [1, 0] : [0, 1]),
+    rerank: async (_query, docs) => docs.map((text) => text.startsWith('Automotive') ? 1 : 0),
+  });
+  const query = q({ q: 'car maintenance' });
+  expect((await engine.searchHybrid(query)).hits.map((hit) => hit.id)).toEqual(['semantic', 'lexical']);
+  engine.remove('semantic');
+  expect((await engine.searchHybrid(query)).hits.map((hit) => hit.id)).toEqual(['lexical']);
+});
+
+  it('restores persisted vectors without re-embedding documents and never restores deleted hits', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'beacon-vectors-'));
+    try {
+      const persistent = () => new PersistentEngine({ indexFile: path.join(dir, 'index.json') });
+      const vectorFile = { file: path.join(dir, 'semantic.json'), modelKey: 'fixture' };
+      const calls: string[][] = [];
+      const models = { embed: async (texts: string[]) => {
+        calls.push(texts);
+        return texts.map(() => [1, 0]);
+      } };
+      const query = q({ q: 'car maintenance' });
+      const first = persistent();
+      await first.enableSemanticSearch(models, vectorFile);
+      first.upsert({ id: 'semantic', title: 'Automotive servicing', tags: [], body: '' });
+      expect((await first.searchHybrid(query)).hits.map((hit) => hit.id)).toEqual(['semantic']);
+      await first.close();
+      calls.length = 0;
+      const second = persistent();
+      await second.load();
+      await second.enableSemanticSearch(models, vectorFile);
+      expect((await second.searchHybrid(query)).hits.map((hit) => hit.id)).toEqual(['semantic']);
+      expect(calls).toEqual([['car maintenance']]);
+      second.remove('semantic');
+      await second.close();
+      const third = persistent();
+      await third.load();
+      await third.enableSemanticSearch(models, vectorFile);
+      expect((await third.searchHybrid(query)).hits).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 
 describe('SearchEngine', () => {
   it('indexes and retrieves documents', () => {

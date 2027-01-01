@@ -616,6 +616,55 @@ describe('runUniversalSearch', () => {
     expect(result.results.some((hit) => hit.url === 'https://openalex.org/crispr')).toBe(true);
   });
 
+  it('publishes web hits before specialist sources and enables academic and archival retrieval for a public name', async () => {
+    const events: string[] = [];
+    const result = await runUniversalSearch({
+      query: 'Alex Rivera',
+      search: searchQuery('Alex Rivera'),
+      engine: new SearchEngine(),
+      config: { ...config, searchBudgetMs: 2_000 },
+      onProgress: (snapshot) => {
+        if (snapshot.results.some((item) => item.url === 'https://faculty.example/rivera'))
+          events.push('web results');
+      },
+      backends: [
+        backend('General', async () => [
+          { title: 'Alex Rivera', url: 'https://faculty.example/rivera', snippet: 'Alex Rivera is a professor with a biography in the university archives.' },
+        ]),
+        backend('OpenAlex', async () => {
+          events.push('academic search');
+          return [{ title: 'Alex Rivera publications', url: 'https://openalex.org/A1' }];
+        }, 'openalex', 'deep'),
+        backend('Internet Archive', async () => {
+          events.push('archive search');
+          return [{ title: 'Alex Rivera biography', url: 'https://archive.org/details/rivera' }];
+        }, 'archive', 'longtail'),
+      ],
+    });
+    expect(events[0]).toBe('web results');
+    expect(events).toEqual(expect.arrayContaining(['academic search', 'archive search']));
+    expect(result.counts?.eligible).toBe(3);
+  });
+
+  it('marks only relevant original documents as retrieved, within the optional validation stage', async () => {
+    const q = 'Alex Rivera';
+    const url = 'https://8.8.8.8/publication';
+    const result = await runUniversalSearch({
+      query: q, search: searchQuery(q), engine: new SearchEngine(),
+      config: { ...config, validateSearchDocuments: true, searchBudgetMs: 2_000 },
+      backends: [backend('ValidationFixture', async () => [
+        { title: q, url, snippet: 'Alex Rivera researches agricultural water use.' },
+      ])],
+      documentFetch: async (input) => input.toString().endsWith('/robots.txt')
+        ? new Response('', { status: 404 })
+        : new Response('<head><title>Alex Rivera</title><meta property="article:published_time" content="2025-02-03"></head><body><main>Alex Rivera is a research scientist who studies agricultural water use and develops new methods for measuring crop irrigation efficiency.</main></body>', {
+          headers: { 'content-type': 'text/html' },
+        }),
+    });
+    expect(result.results[0]).toMatchObject({ url, documentVerifiedAt: expect.any(String),
+      publishedAt: '2025-02-03T00:00:00.000Z' });
+  });
+
   it('asks scholarly sources when the fast tier finds nothing', async () => {
     const engine = new SearchEngine();
     let deepCalls = 0;

@@ -313,12 +313,13 @@ async function abortableCall<T>(fn: () => Promise<T>, signal?: AbortSignal): Pro
   }
 }
 
-export interface ResilientOptions {
+export interface ResilientOptions<T = unknown> {
   signal?: AbortSignal;
   /** Cache key within the provider (usually query + limit). */
   key: string;
   /** Skip the cache when a caller explicitly wants a fresh result. */
   cache?: boolean;
+  cacheIf?: (value: T) => boolean;
 }
 
 /**
@@ -329,7 +330,7 @@ export interface ResilientOptions {
 export async function runResilient<T>(
   providerId: string,
   fn: () => Promise<T>,
-  options: ResilientOptions,
+  options: ResilientOptions<T>,
 ): Promise<T> {
   if (options.signal?.aborted) throw new ProviderError('aborted', { kind: 'budget', retryable: false });
   const cacheKey = `${providerId}:${options.key}`;
@@ -359,7 +360,7 @@ export async function runResilient<T>(
       breaker.recordSuccess();
       // Do not cache emptiness: a re-run (especially ?web=force) should retry a
       // source that found nothing rather than replay the blank answer for a minute.
-      if (options.cache !== false && !(Array.isArray(value) && value.length === 0)) {
+      if (options.cache !== false && (options.cacheIf?.(value) ?? !(Array.isArray(value) && value.length === 0))) {
         if (cache.size >= CACHE_MAX_ENTRIES) {
           for (const [key, entry] of cache) if (entry.expires <= Date.now()) cache.delete(key);
           const oldest = cache.keys().next().value;

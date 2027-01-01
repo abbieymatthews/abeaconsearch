@@ -1,4 +1,5 @@
 import type { WebResult, WebSearchProvider } from '../answer/providers/web-search.js';
+import { matchKey } from '../entities/resolution.js';
 import { compactQuery, queryVariants } from './intent.js';
 import {
   classifyProviderError,
@@ -6,7 +7,7 @@ import {
   runResilient,
   type ProviderFailureKind,
 } from './provider-runtime.js';
-import { webHitIsRelevant } from './relevance.js';
+import { canonicalUrl, webHitIsRelevant } from './relevance.js';
 import type { InvestigationOptions, SearchDiagnostic, SearchIntent } from './types.js';
 
 export interface WebBackend {
@@ -79,8 +80,10 @@ export async function fanOutWebSearch(options: {
   filter: 'strict' | 'off';
   /** Overall wait for this fan-out. Omit to wait until every backend settles. */
   budgetMs?: number;
+  variants?: string[];
+  onHits?: (hits: AnnotatedWebResult[]) => void;
 }): Promise<FanOutResult> {
-  const variants = queryVariants(options.query, options.intent, options.investigation);
+  const variants = options.variants ?? queryVariants(options.query, options.intent, options.investigation);
   const active = options.backends.filter((backend) => backend.provider);
   const idle = options.backends.filter((backend) => !backend.provider);
 
@@ -143,7 +146,10 @@ export async function fanOutWebSearch(options: {
 async function runBackend(
   backend: WebBackend,
   variants: string[],
-  options: { query: string; intent: SearchIntent; limit: number; signal?: AbortSignal; filter: 'strict' | 'off' },
+  options: {
+    query: string; intent: SearchIntent; limit: number; signal?: AbortSignal;
+    filter: 'strict' | 'off'; onHits?: (hits: AnnotatedWebResult[]) => void;
+  },
   wasBudgetExhausted: () => boolean,
 ): Promise<{ hits: AnnotatedWebResult[]; tried: string[]; diagnostic: SearchDiagnostic }> {
   const provider = backend.provider;
@@ -157,6 +163,7 @@ async function runBackend(
   let rawHits = 0;
   let successfulResponses = 0;
   let skippedForBudget = false;
+  let consecutiveNoGain = 0;
   const failureKinds = new Set<ProviderFailureKind>();
 
   // Callers only pass backends that already have a provider (active filter).
@@ -180,41 +187,50 @@ async function runBackend(
     }
     tried.push(variant);
     try {
-      const response = await runResilient(
+      const sanitized = await runResilient(
         backend.id,
-        () => provider.search(variant, options.limit, options.signal),
+        async () => {
+          const response = await provider.search(variant, options.limit, options.signal);
+          const data = usableHits(response);
+          if (response.length > 0 && data.hits.length === 0) {
+            rawHits += response.length;
+            rejectedHits += data.rejected;
+            throw new Error('provider returned only unusable search results');
+          }
+          return data;
+        },
         {
-          key: `${variant}\u0000${options.limit}`,
+          key: `normalized\u0000${variant}\u0000${options.limit}`,
           signal: options.signal,
+          cacheIf: (data) => data.hits.length > 0,
         },
       );
-      const sanitized = usableHits(response);
       const found = sanitized.hits;
-      rawHits += response.length;
+      rawHits += found.length + sanitized.rejected;
       rejectedHits += sanitized.rejected;
-      if (response.length > 0 && found.length === 0) {
-        throw new Error('provider returned only unusable search results');
-      }
       successfulResponses += 1;
       const relevant =
         options.filter === 'off'
           ? found
           : found.filter((hit) =>
-              webHitIsRelevant(options.query, variant, hit.title, hit.snippet, hit.url),
+              (backend.id === 'wikidata' && hit.entityRecord &&
+                matchKey(hit.entityRecord.matchedLabel) === matchKey(variant)) ||
+                webHitIsRelevant(options.query, variant, hit.title, hit.snippet, hit.url),
             );
       irrelevantHits += found.length - relevant.length;
+      const additions: AnnotatedWebResult[] = [];
       if (relevant.length > 0) {
         for (const hit of relevant) {
-          const key = new URL(hit.url);
-          key.hash = '';
-          if (seenUrls.has(key.toString())) continue;
-          seenUrls.add(key.toString());
-          hits.push({ ...hit, provider: provider.name, providerId: backend.id });
+          const key = canonicalUrl(hit.url);
+          if (seenUrls.has(key)) continue;
+          seenUrls.add(key);
+          additions.push({ ...hit, provider: provider.name, providerId: backend.id });
         }
       }
-      // Stop spending quota on alternative spellings when this provider already
-      // supplied the requested number of distinct results.
-      if (hits.length >= options.limit) break;
+      hits.push(...additions);
+      if (additions.length > 0) options.onHits?.(additions);
+      consecutiveNoGain = additions.length ? 0 : consecutiveNoGain + 1;
+      if (hits.length >= options.limit || (hits.length >= 3 && consecutiveNoGain >= 2)) break;
     } catch (err) {
       const failure = classifyProviderError(err);
       failureKinds.add(failure.kind);
@@ -240,6 +256,10 @@ async function runBackend(
   }
 
   const tookMs = Math.round(performance.now() - started);
+  const candidates = {
+    received: rawHits, valid: rawHits - rejectedHits,
+    relevant: rawHits - rejectedHits - irrelevantHits, distinct: hits.length,
+  };
   if (skippedForBudget && hits.length === 0) {
     return {
       hits,
@@ -252,6 +272,7 @@ async function runBackend(
         missingEnv: [],
         tookMs,
         resultCount: 0,
+        candidates,
       },
     };
   }
@@ -299,6 +320,7 @@ async function runBackend(
       missingEnv: [],
       tookMs,
       resultCount: hits.length,
+      candidates,
     },
   };
 }

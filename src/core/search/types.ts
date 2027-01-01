@@ -1,5 +1,6 @@
 import type { SearchResponse } from '../types.js';
 import type { SourceType } from './source-type.js';
+import type { EntityHypothesis } from '../entities/recognition.js';
 
 export type { SourceType } from './source-type.js';
 
@@ -52,6 +53,8 @@ export interface DisplayHit {
   domain?: string;
   origin: 'index' | 'web';
   provider: string;
+  /** All search providers that independently returned the same canonical result. */
+  providers?: string[];
   score: number;
   tags: string[];
   /** Index `updatedAt`, when this hit came from a stored document. Absent for live web hits. */
@@ -68,6 +71,19 @@ export interface DisplayHit {
   sourceType?: SourceType;
   /** Why this hit ranked where it did after the indie/primary-aware rerank. */
   rankReasons?: string[];
+  rankFeatures?: RankingFeatures;
+  /** The original page was retrieved and yielded relevant usable content. */
+  documentVerifiedAt?: string;
+}
+
+export interface RankingFeatures {
+  entityMatch?: number;
+  semanticRelevance?: number;
+  exactKeyword: number;
+  authority?: number;
+  corroboration?: number;
+  contentQuality?: number;
+  freshness?: number;
 }
 
 export interface SearchDiagnostic {
@@ -87,6 +103,7 @@ export interface SearchDiagnostic {
   missingEnv: string[];
   tookMs?: number;
   resultCount?: number;
+  candidates?: { received: number; valid: number; relevant: number; distinct: number };
 }
 
 export interface SearchAction {
@@ -98,6 +115,8 @@ export interface SearchAction {
 
 export interface SearchEnvelope {
   query: string;
+  queryAnalysis?: { original: string; normalized: string; entities: EntityHypothesis[] };
+  counts?: { retrieved: number; deduplicated: number; eligible: number; displayed: number };
   intent: SearchIntent;
   outcome: SearchOutcome;
   synthesis: SynthesisState;

@@ -18,6 +18,8 @@ type SameKeys<Listed extends string, Actual extends string> = [Exclude<Listed, A
 
 export const ENVELOPE_FIELDS = [
   'query',
+  'queryAnalysis',
+  'counts',
   'intent',
   'outcome',
   'synthesis',
@@ -50,6 +52,7 @@ export const DISPLAY_HIT_FIELDS = [
   'domain',
   'origin',
   'provider',
+  'providers',
   'score',
   'tags',
   'updatedAt',
@@ -59,6 +62,8 @@ export const DISPLAY_HIT_FIELDS = [
   'fileType',
   'sourceType',
   'rankReasons',
+  'rankFeatures',
+  'documentVerifiedAt',
 ] as const;
 
 export const ANSWER_FIELDS = [
@@ -66,6 +71,7 @@ export const ANSWER_FIELDS = [
   'answer',
   'claims',
   'candidates',
+  'entityGraph',
   'sources',
   'confidence',
   'confidenceReason',

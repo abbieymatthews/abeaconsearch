@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import { createServer, request, type ServerResponse } from 'node:http';
 import { expect, test, type Page, type Route } from '@playwright/test';
 
 function envelope(
@@ -311,6 +313,50 @@ test('pressing Enter shows a spinner until a failed search finishes', async ({ p
 
   await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
   await expect(spinner).toHaveCount(0);
+});
+
+test('streamed search results are visible before retrieval completes', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('Browser fixture requires a base URL');
+  const query = 'coastal archives';
+  const snapshot = (type: 'progress' | 'complete', titles: string[]) =>
+    JSON.stringify({ type, result: envelope(query, { titles }) }) + '\n';
+  let pending: ServerResponse | undefined;
+  const server = createServer((incoming, response) => {
+    const target = new URL(incoming.url ?? '/', baseURL);
+    if (target.pathname !== '/api/query') {
+      const upstream = request(target, { method: incoming.method }, (result) => {
+        response.writeHead(result.statusCode ?? 502, result.headers);
+        result.pipe(response);
+      });
+      upstream.on('error', () => response.destroy());
+      incoming.pipe(upstream);
+      return;
+    }
+    if (target.searchParams.get('stream') !== 'true') {
+      response.writeHead(400).end();
+      return;
+    }
+    pending = response;
+    response.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+    response.write(snapshot('progress', ['INITIAL ARCHIVE']));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Search fixture did not bind');
+    await page.goto(`http://127.0.0.1:${address.port}/?q=${encodeURIComponent(query)}`);
+    const results = page.getByRole('list', { name: 'Search results' });
+    await expect(results.getByText('INITIAL ARCHIVE')).toBeVisible();
+    await expect(results).toHaveAttribute('aria-busy', 'true');
+    await expect(results.getByText('SPECIALIST ARCHIVE')).toHaveCount(0);
+    pending?.end(snapshot('complete', ['INITIAL ARCHIVE', 'SPECIALIST ARCHIVE']));
+    await expect(results.getByText('SPECIALIST ARCHIVE')).toBeVisible();
+    await expect(results).not.toHaveAttribute('aria-busy', 'true');
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
 });
 
 test('a slow earlier search never overwrites a newer one', async ({ page }) => {

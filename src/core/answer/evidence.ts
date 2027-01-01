@@ -1,4 +1,8 @@
 import { hasName, isInitial, nameWords } from '../search/names.js';
+import { createHash } from 'node:crypto';
+import { containsName, identityLinkScore, LINK_THRESHOLD, professionalAttributes } from '../entities/resolution.js';
+import type { DocumentedAttribute, ProfessionalAttribute } from '../entities/types.js';
+import { canonicalUrl } from '../search/relevance.js';
 import { normalizeWhitespace, tokenize } from '../text.js';
 import { STOPWORDS } from './extract.js';
 import type { EntityMatchType, TrustTier } from './types.js';
@@ -20,6 +24,7 @@ export interface SourceEvidence {
   entityMatchType: EntityMatchType;
   /** The name-like phrase this source actually appears to be about (cleaned title), used for clustering. */
   candidateName?: string;
+  professionalAttributes?: ProfessionalAttribute[];
   /** Numeric view of `entityMatchType`, for scoring/confidence math. */
   identityMatchScore: number;
   isBoilerplate: boolean;
@@ -271,16 +276,20 @@ const TOPIC_WORDS = new Set([
  * exhaustive. See the "remaining limitations" note where this is used.
  */
 export function looksLikeIdentityQuery(query: string): boolean {
-  const t = query.trim();
+  const t = identitySubject(query);
   if (/^["“].+["”]$/.test(t)) return true;
   const words = nameWords(t);
   if (words.length < 2 || words.length > 6 || words.every(isInitial)) return false;
   return words.every((w) => {
     if (isInitial(w)) return true;
-    if (!/^[\p{L}][\p{L}'-]*$/u.test(w)) return false;
+    if (!/^[\p{L}][\p{L}\p{M}'’-]*$/u.test(w)) return false;
     const lower = w.toLowerCase();
     return !STOPWORDS.has(lower) && !TOPIC_WORDS.has(lower);
   });
+}
+
+function identitySubject(query: string): string {
+  return query.trim().replace(/^(?:who (?:is|was)|who['’]s|tell me about)\s+/i, '').replace(/[?]+$/, '').trim();
 }
 
 /** Strip a trailing " - Site Name" / " | Site Name" page-title suffix, kept short so a real subtitle survives. */
@@ -317,13 +326,18 @@ export function classifyEntityMatch(
 ): { type: EntityMatchType; candidateName?: string } {
   if (!looksLikeIdentityQuery(query)) return { type: 'n/a' };
 
-  const queryPhrase = tokenize(query.replace(/["“”]/g, '')).join(' ');
+  const name = identitySubject(query).replace(/["“”]/g, '').trim();
+  const queryPhrase = tokenize(name).join(' ');
   if (!queryPhrase) return { type: 'n/a' };
 
   const cleanedTitle = cleanTitle(title);
   const titlePhrase = tokenize(cleanedTitle).join(' ');
-  if (hasName(query, cleanedTitle) || hasName(query, text.slice(0, 500))) {
-    return { type: 'exact', candidateName: titlePhrase || queryPhrase };
+  const matches = (value: string) => containsName(value, name) || hasName(name, value);
+  if (
+    matches(cleanedTitle) ||
+    (!looksNameShaped(cleanedTitle) && matches(text.slice(0, 500)))
+  ) {
+    return { type: 'exact', candidateName: name };
   }
 
   // The title names a *different* specific person/thing (its own name-shaped
@@ -345,49 +359,28 @@ export function classifyEntityMatch(
 
 /** One cluster of sources believed to share a subject — never merged with another cluster without evidence. */
 export interface EntityCandidate {
-  /** Normalized cluster key (lowercased candidate name, or a generated key for ungrouped sources). */
-  key: string;
+  entityId: string;
   /** Display label for this candidate. */
   label: string;
   matchType: EntityMatchType;
   sourceIds: number[];
+  identityConfidence: number;
+  attributes: DocumentedAttribute[];
 }
 
-/**
- * Group sources into candidate entities by their (cleaned) apparent subject
- * name. Clustering is intentionally conservative — sources only join the same
- * cluster when their candidate name matches exactly after normalization;
- * anything else becomes its own singleton candidate. That means two sources
- * about the same person under slightly different name spellings won't always
- * merge, but it also means "Maiz Gustavo" and "Gustavo Angel Maddonni" never
- * will, which is the failure mode this exists to prevent.
- */
+/** Complete-link clustering: a third source cannot bridge two incompatible identities. */
 export function clusterCandidates<
-  S extends { id: number; title: string; entityMatchType: EntityMatchType; candidateName?: string },
+  S extends {
+    id: number;
+    title: string;
+    entityMatchType: EntityMatchType;
+    candidateName?: string;
+    professionalAttributes?: readonly ProfessionalAttribute[];
+    url?: string;
+    retrievedAt?: string;
+    publishedAt?: string;
+  },
 >(sources: S[]): EntityCandidate[] {
-  const clusters = new Map<string, EntityCandidate>();
-  for (const source of sources) {
-    const name = source.candidateName?.trim();
-    // The cluster key is lowercased for case-insensitive matching, but the
-    // display label keeps the page's real title casing — `candidateName` is
-    // always lowercase (it comes from `tokenize`), so using it as the label
-    // too would turn "Maiz Gustavo" into "maiz gustavo" in the UI.
-    const key = name ? name.normalize('NFC').toLowerCase().replace(/[’ʼ]/gu, "'") : `source:${source.id}`;
-    const label = cleanTitle(source.title) || name || source.title;
-    const existing = clusters.get(key);
-    if (existing) {
-      existing.sourceIds.push(source.id);
-      // An 'exact' match anywhere in the cluster upgrades its label quality.
-      if (source.entityMatchType === 'exact') existing.matchType = 'exact';
-    } else {
-      clusters.set(key, {
-        key,
-        label,
-        matchType: source.entityMatchType,
-        sourceIds: [source.id],
-      });
-    }
-  }
   const order: Record<EntityMatchType, number> = {
     exact: 0,
     partial: 1,
@@ -395,7 +388,53 @@ export function clusterCandidates<
     different: 3,
     'n/a': 4,
   };
-  return [...clusters.values()].sort((a, b) => order[a.matchType] - order[b.matchType]);
+  const sourceKey = (source: S) => source.url ? canonicalUrl(source.url) : `source:${source.id}`;
+  const sorted = [...sources].sort((a, b) =>
+    order[a.entityMatchType] - order[b.entityMatchType] ||
+    sourceKey(a).localeCompare(sourceKey(b)) || a.id - b.id,
+  );
+  const observation = (source: S) => ({
+    name: source.candidateName,
+    attributes: source.professionalAttributes ?? [],
+  });
+  const clusters: { members: S[]; score: number }[] = [];
+  for (const source of sorted) {
+    const possible = clusters
+      .filter(({ members }) => members[0]?.entityMatchType === source.entityMatchType)
+      .map((cluster) => ({
+        cluster,
+        score: Math.min(...cluster.members.map((other) =>
+          identityLinkScore(observation(source), observation(other)),
+        )),
+      }))
+      .filter(({ score }) => score >= LINK_THRESHOLD);
+    const match = possible.length === 1 ? possible[0] : undefined;
+    if (match) {
+      match.cluster.score = match.cluster.members.length === 1
+        ? match.score
+        : Math.min(match.score, match.cluster.score);
+      match.cluster.members.push(source);
+    } else {
+      clusters.push({ members: [source], score: source.entityMatchType === 'exact' ? 0.3 : 0 });
+    }
+  }
+  return clusters.map(({ members, score }) => {
+    const first = members[0]!;
+    return {
+      entityId: `entity:${createHash('sha256').update(JSON.stringify(members.map(sourceKey))).digest('hex')}`,
+      label: cleanTitle(first.title) || first.title,
+      matchType: first.entityMatchType,
+      sourceIds: members.map((source) => source.id),
+      identityConfidence: score,
+      attributes: members.flatMap((source) => (source.professionalAttributes ?? []).map((attribute) => ({
+        ...attribute,
+        sourceId: source.id,
+        sourceUrl: source.url,
+        verifiedAt: source.retrievedAt,
+        publishedAt: source.publishedAt,
+      }))),
+    };
+  });
 }
 
 const TRUST_QUALITY: Record<TrustTier, number> = {
@@ -442,6 +481,9 @@ export function evaluateSource(
     sourceQualityScore,
     entityMatchType: entity.type,
     candidateName: entity.candidateName,
+    professionalAttributes: usableForAnswer && entity.type === 'exact' && entity.candidateName
+      ? professionalAttributes(entity.candidateName, text)
+      : undefined,
     identityMatchScore,
     isBoilerplate,
     usableForAnswer,

@@ -1,4 +1,4 @@
-import { fetchWithTimeout } from './http.js';
+import { readBounded } from './readable.js';
 
 /**
  * Minimal robots.txt matcher. Understands `User-agent`, `Disallow` and `Allow`
@@ -79,18 +79,34 @@ export async function fetchRobots(
   userAgent: string,
   fetchImpl: typeof fetch,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<RobotsFetchResult> {
   try {
-    const response = await fetchWithTimeout(`${origin}/robots.txt`, {
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const response = await fetchImpl(`${origin}/robots.txt`, {
       headers: { 'user-agent': userAgent },
-      timeoutMs,
-      fetchImpl,
+      signal: bounded,
     });
     if (!response.ok) {
-      return { rules: new RobotsRules('', userAgent), status: 'missing' };
+      await response.body?.cancel();
+      return { rules: new RobotsRules('', userAgent), status: [404, 410].includes(response.status) ? 'missing' : 'error' };
     }
-    return { rules: new RobotsRules(await response.text(), userAgent), status: 'ok' };
+    const body = await readBounded(response, 512 * 1024, bounded);
+    return { rules: new RobotsRules(body.toString('utf8'), userAgent), status: 'ok' };
   } catch {
     return { rules: new RobotsRules('', userAgent), status: 'error' };
   }
+}
+
+export function originRobots(userAgent: string, fetchImpl: typeof fetch, timeoutMs: number, signal?: AbortSignal) {
+  const cache = new Map<string, Promise<RobotsFetchResult>>();
+  return (origin: string) => {
+    let entry = cache.get(origin);
+    if (!entry) {
+      entry = fetchRobots(origin, userAgent, fetchImpl, timeoutMs, signal);
+      cache.set(origin, entry);
+    }
+    return entry;
+  };
 }

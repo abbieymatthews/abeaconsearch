@@ -12,7 +12,7 @@ single JSON file. Runs anywhere Node.js 20+ runs, or as a Docker container.
 - **Not indexed by other search engines** — Abeekay's HTML, `robots.txt`, Fastify responses, and Caddy proxy all request `noindex`, keeping the search application itself out of public search indexes.
 - **IP address lookup** — type an IPv4 or IPv6 address into the search box for reverse DNS and RDAP network allocation details, including ranges, CIDR blocks, organization, and registration dates.
 - **Images tab** — search openly licensed media from Wikimedia Commons and Openverse with no API key. Thumbnails are proxied by this server so browsers never contact the image hosts directly.
-- **Answer weave** — question-like queries get a short written answer from retrieved sources (index + live web), with citations, trust tiers, and a confidence banner. When sources are thin or missing, an LLM knowledge fallback still answers (marked unverified). Only bestiality and sexual/physical violence against women are denied.
+- **Answer weave** — question-like queries get cited passages from retrieved sources. Beacon keeps ambiguous identities separate and does not fill evidence gaps with model knowledge.
 - **Worldwide number plate checker** — pick a country, validate format (and age/region where that system encodes them). For the UK, optional free DVLA tax/MOT and DVSA MOT history lookups.
 - **MCP server** (`beacon-mcp`, built on [`@modelcontextprotocol/sdk`](https://github.com/modelcontextprotocol/typescript-sdk)) exposing the plate checker and the index as tools for Claude & other MCP clients.
 - **REST API** built on [Fastify](https://fastify.dev/) with schema validation.
@@ -211,6 +211,10 @@ Universal `/api/query` requests also accept `dateFrom=YYYY-MM-DD`,
 `recency=day|week|month|year`. Date/recency/file filters require result metadata;
 language and region are best-effort when providers do not publish locale data.
 
+For clearnet searches, `stream=true` returns NDJSON `progress` snapshots followed
+by a `complete` snapshot (or an `error` message). The normal JSON response
+remains the default for API clients. Retrieval depth adapts automatically.
+
 ### Search response
 
 ```jsonc
@@ -318,7 +322,8 @@ Set `BEACON_IMAGE_SEARCH=0` to remove the tab and disable both endpoints.
 ## Answer weave
 
 `GET /api/answer?q=…` (and the Search tab, automatically, for question-like
-queries) returns a short written answer for every allowed topic:
+queries) returns cited evidence, separate identity candidates, or an explanation
+of what the sources do not establish:
 
 1. **Retrieve** — matching pages from the local index, plus — when
    `BEACON_ANSWER_WEB_SEARCH` names a provider — live web results fetched at
@@ -326,15 +331,13 @@ queries) returns a short written answer for every allowed topic:
    crawler uses.
 2. **Ground** — the sentences that best answer the query are extracted and tied
    to the source they came from.
-3. **Weave** — those grounded sentences are written into prose by an LLM
-   (`ANTHROPIC_API_KEY`, or any OpenAI-compatible endpoint). The model must
-   always answer (no moral refusals); soft refusals are retried. Gaps may be
-   filled from general knowledge and marked unverified. With no LLM key the
-   deterministic weave of the extracts is returned instead.
+3. **Weave** — an optional LLM selects verbatim grounded sentences. If the
+   model adds unsupported text or fails, Beacon uses the deterministic
+   extracts instead. Without usable evidence, it does not call the model.
 4. **Attribute** — every sentence carries `[n]` citation markers; each source
    gets a trust tier (`official` / `established` / `community` / `unverified`),
-   a retrieval timestamp, and a one-line reason. Statements that can't be tied
-   to a source are labelled `unverified`, and a confidence banner
+   a retrieval timestamp, and a one-line reason. Unsupported statements are
+   excluded, and a confidence banner
    (`high` / `medium` / `low` / `none`) summarises the whole answer.
 
 The only denied topics are bestiality and sexual or physical violence against
@@ -384,6 +387,42 @@ See [`.env.example`](.env.example) for the full list. Common ones:
 
 The container image starts a local Tor SOCKS proxy when Tor mode is enabled.
 Tor may take time to connect after a cold start; the UI reports connection failures.
+
+Optional search services are configured in [`.env.example`](.env.example):
+
+- `BEACON_NER_URL` can point to a trusted, self-hosted Hugging Face
+  token-classification endpoint. Beacon uses grouped model predictions for
+  specialist routing, keeps its local classifier as a fallback, and never
+  treats model output as evidence. The endpoint receives eligible queries.
+  Localized Wikidata labels can add queries when the requested language and
+  exactly one matched catalog record support them.
+- `EXA_API_KEY` and `COMPANIES_HOUSE_API_KEY` enable semantic web discovery
+  and the official UK company register, respectively. Diagnostics distinguish
+  configuration from successful requests.
+- `BEACON_SEMANTIC_EMBED_URL` and `BEACON_SEMANTIC_EMBED_MODEL` enable hybrid
+  `/api/search` using an internal Ollama-compatible embedding service. The
+  bounded vector index builds lazily and checkpoints to `BEACON_DATA_DIR`;
+  `BEACON_SEMANTIC_RERANK_URL`
+  optionally points to a TEI-compatible cross-encoder endpoint. Use trusted
+  internal services: the server sends them indexed text and queries.
+- `BEACON_VALIDATE_SEARCH_DOCUMENTS=true` reserves part of the web-search
+  budget to retrieve the top original documents for supported queries.
+  `BEACON_TIKA_URL` enables PDF and office extraction through a trusted Tika
+  service. Configure OCR on that service for scans.
+- `FIRECRAWL_API_KEY` and `BEACON_FIRECRAWL_ALLOWED_HOSTS` optionally enable
+  Firecrawl when a directly fetched public HTTPS page yields little text.
+  Only URLs on the comma-separated host list, without credentials or query
+  parameters, are sent. Returned passages must also occur in the original.
+- `BEACON_CRAWL_QUEUE_ENABLED=true` enables the admin-only `POST /api/crawl/jobs`
+  and `DELETE /api/crawl/jobs?url=…` routes. A scheduled crawl accepts
+  the existing crawl input plus `intervalDays` (default 7). Jobs and indexed
+  documents are persisted in `BEACON_DATA_DIR`; use a single server with a
+  durable volume. The current Cloudflare container's `/tmp` does not provide
+  that persistence. Unschedule a job before deleting its indexed documents
+  if you do not want a later crawl to restore them. Scheduled recrawls keep
+  up to three prior versions of small documents, with a global cap of 128;
+  admins can read them at `GET /api/documents/:id/revisions`. Deleting a
+  document removes its stored versions.
 
 ---
 

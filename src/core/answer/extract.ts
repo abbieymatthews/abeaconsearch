@@ -1,9 +1,100 @@
+import * as cheerio from 'cheerio';
 import { STOPWORDS } from '../stopwords.js';
+import { extractReadable, fetchWebPayload, readBounded, type FetchHtmlOptions } from '../readable.js';
 import { normalizeWhitespace, tokenize } from '../text.js';
+import type { DocumentInput } from '../types.js';
 import type { RetrievedSource } from './retrieval.js';
 import { trustWeight } from './trust.js';
+import { scrapeWithFirecrawl } from './providers/firecrawl.js';
 
 export { STOPWORDS };
+
+export async function extractPublicDocument(
+  url: string,
+  options: FetchHtmlOptions & {
+    tikaUrl?: string;
+    tikaFetch?: typeof fetch;
+    firecrawlApiKey?: string;
+    firecrawlAllowedHosts?: readonly string[];
+    firecrawlFetch?: typeof fetch;
+  },
+): Promise<{ document: DocumentInput; finalUrl: string } | { error: string }> {
+  const fetched = await fetchWebPayload(url, options, Boolean(options.tikaUrl));
+  if ('error' in fetched) return fetched;
+  const { bytes, finalUrl, contentType } = fetched;
+  if (contentType.includes('html')) {
+    const html = bytes.toString('utf8');
+    const document = extractReadable(html, finalUrl);
+    const publicUrl = new URL(finalUrl);
+    if (options.firecrawlApiKey && options.firecrawlAllowedHosts?.includes(publicUrl.hostname) &&
+      (!document || document.body.length < 160)) {
+      try {
+        const deadline = AbortSignal.timeout(options.timeoutMs);
+        const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+        const extracted = await scrapeWithFirecrawl(
+          publicUrl, options.firecrawlApiKey, signal, options.firecrawlFetch,
+        );
+        const $ = cheerio.load(html);
+        $('script, style, noscript, template, svg, iframe, nav, footer, header, aside, [hidden], [aria-hidden="true"]').remove();
+        const original = normalizeWhitespace($('body').text());
+        const verified = [...new Set(extracted.markdown.split(/\n+/)
+          .map((line) => normalizeWhitespace(line))
+          .filter((line) => line.length >= 40 && original.includes(line)))].join('\n');
+        const title = document?.title || normalizeWhitespace($('title').first().text()).slice(0, 1024);
+        if (title && verified.length > (document?.body.length ?? 0)) {
+          return { document: {
+            title, body: verified, url: finalUrl, source: publicUrl.host, tags: [],
+            publishedAt: document?.publishedAt, language: document?.language,
+          }, finalUrl };
+        }
+      } catch {
+        // Extraction failure must not discard the locally fetched document.
+      }
+    }
+    return document ? { document, finalUrl } : { error: 'no extractable content' };
+  }
+  if (!options.tikaUrl) return { error: 'document extractor not configured' };
+  try {
+    const deadline = AbortSignal.timeout(options.timeoutMs);
+    const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+    const response = await (options.tikaFetch ?? fetch)(
+      `${options.tikaUrl.replace(/\/+$/, '')}/rmeta/text`,
+      {
+        method: 'PUT',
+        headers: {
+          'content-type': contentType,
+          accept: 'application/json',
+          'X-Tika-Skip-Embedded': 'true',
+        },
+        redirect: 'error',
+        body: new Uint8Array(bytes),
+        signal,
+      },
+    );
+    if (!response.ok) {
+      await response.body?.cancel();
+      return { error: `document extractor returned HTTP ${response.status}` };
+    }
+    const outputs = JSON.parse((await readBounded(response, 3 * 1024 * 1024, signal)).toString('utf8')) as unknown;
+    if (!Array.isArray(outputs) || !outputs[0]) return { error: 'no extracted document metadata' };
+    const metadata = outputs[0] as Record<string, unknown>;
+    const body = typeof metadata['X-TIKA:content'] === 'string'
+      ? normalizeWhitespace(metadata['X-TIKA:content']) : '';
+    if (!body) return { error: 'no extractable text (the document may need OCR)' };
+    const original = new URL(finalUrl);
+    const title = typeof metadata['dc:title'] === 'string' ? normalizeWhitespace(metadata['dc:title']) : '';
+    const published = [metadata['dcterms:issued'], metadata['dc:date']]
+      .find((value): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value)));
+    return {
+      document: { title: title.slice(0, 1024) || original.pathname.split('/').pop() || finalUrl,
+        body, url: finalUrl, source: original.host, tags: [],
+        ...(published ? { publishedAt: new Date(published).toISOString() } : {}) },
+      finalUrl,
+    };
+  } catch {
+    return { error: 'document extractor failed or timed out' };
+  }
+}
 
 /** A sentence lifted verbatim from a source, tied back to that source's id. */
 export interface GroundedClaim {

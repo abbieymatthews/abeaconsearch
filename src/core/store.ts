@@ -1,10 +1,12 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { crawlUrlKey } from './crawl-queue.js';
 import { writeJsonAtomic } from './fs-atomic.js';
 import type { Logger } from './logger.js';
 import { SearchEngine } from './search-engine.js';
-import type { BeaconDocument, IndexSnapshot } from './types.js';
+import type { BeaconDocument, DocumentInput, IndexSnapshot } from './types.js';
 
 export interface PersistentEngineOptions {
   indexFile: string;
@@ -37,6 +39,8 @@ function coerceDocument(raw: unknown): BeaconDocument | null {
     source: typeof r.source === 'string' ? r.source : undefined,
     createdAt: typeof r.createdAt === 'string' ? r.createdAt : now,
     updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : now,
+    publishedAt: typeof r.publishedAt === 'string' ? r.publishedAt : undefined,
+    language: typeof r.language === 'string' ? r.language : undefined,
   };
 }
 
@@ -52,6 +56,7 @@ export class PersistentEngine extends SearchEngine {
   private timer: NodeJS.Timeout | null = null;
   private writing: Promise<void> = Promise.resolve();
   private dirty = false;
+  private crawlRevisions: BeaconDocument[] = [];
   /** Last persist failure message, cleared on a successful write. */
   lastPersistError: string | null = null;
 
@@ -73,6 +78,7 @@ export class PersistentEngine extends SearchEngine {
       this.logger?.info({ indexFile: this.indexFile }, 'no existing index; starting empty');
       return;
     }
+
     try {
       const rawText = await readFile(this.indexFile, 'utf8');
       const parsed: unknown = JSON.parse(rawText);
@@ -99,6 +105,14 @@ export class PersistentEngine extends SearchEngine {
         );
       }
       this.replaceAll(documents);
+      if (isSnapshot(parsed) && Array.isArray(parsed.crawlRevisions)) {
+        const current = new Map(documents.map((doc) => [doc.id, doc.url]));
+        this.crawlRevisions = parsed.crawlRevisions.slice(-128)
+          .flatMap((value) => {
+            const doc = coerceDocument(value);
+            return doc?.url && current.get(doc.id) === doc.url && doc.body.length <= 131_072 ? [doc] : [];
+          });
+      }
       this.dirty = false;
       this.lastPersistedAt = isSnapshot(parsed) ? parsed.savedAt : new Date().toISOString();
       this.lastPersistError = null;
@@ -107,6 +121,55 @@ export class PersistentEngine extends SearchEngine {
       this.logger?.error({ err: error, indexFile: this.indexFile }, 'failed to load index');
       throw new Error(`Could not read index file "${this.indexFile}": ${(error as Error).message}`);
     }
+  }
+
+  upsertCrawled(input: DocumentInput, retainRevision = false): BeaconDocument {
+    if (!input.url) return this.upsert(input);
+    const url = crawlUrlKey(input.url);
+    const id = `crawl:${createHash('sha256').update(url).digest('hex')}`;
+    const existing = this.get(id) ?? this.list().find((doc) => doc.url === url || doc.url === input.url);
+    if (existing && existing.title === input.title && existing.body === input.body &&
+      existing.publishedAt === input.publishedAt && existing.language === input.language &&
+      existing.tags.join('\u0000') === input.tags.join('\u0000')) return existing;
+    const next = this.upsert({ ...input, id: existing?.id ?? id, url });
+    if (retainRevision && existing?.id === id && existing.url === url && existing.body.length <= 131_072) {
+      const sameId = this.crawlRevisions.filter((revision) => revision.id === id);
+      const expired = new Set(sameId.slice(0, Math.max(0, sameId.length - 2)));
+      this.crawlRevisions = [...this.crawlRevisions.filter((revision) => !expired.has(revision)), existing].slice(-128);
+    }
+    return next;
+  }
+
+  crawlHistory(id: string): BeaconDocument[] {
+    return this.crawlRevisions.filter((revision) => revision.id === id).reverse();
+  }
+
+  override upsert(input: DocumentInput): BeaconDocument {
+    const previous = input.id ? this.get(input.id) : undefined;
+    const result = super.upsert(input);
+    if (previous && previous.url !== result.url)
+      this.crawlRevisions = this.crawlRevisions.filter(({ id }) => id !== result.id);
+    return result;
+  }
+
+  override remove(id: string): boolean {
+    const removed = super.remove(id);
+    if (removed) this.crawlRevisions = this.crawlRevisions.filter((doc) => doc.id !== id);
+    return removed;
+  }
+
+  override clear(): void {
+    this.crawlRevisions = [];
+    super.clear();
+  }
+
+  override replaceAll(documents: BeaconDocument[]): void {
+    this.crawlRevisions = [];
+    super.replaceAll(documents);
+  }
+
+  override toSnapshot(): IndexSnapshot {
+    return { ...super.toSnapshot(), ...(this.crawlRevisions.length > 0 ? { crawlRevisions: this.crawlRevisions } : {}) };
   }
 
   private scheduleSave(): void {
@@ -122,6 +185,7 @@ export class PersistentEngine extends SearchEngine {
 
   /** Force any pending write to disk and wait for it to complete. */
   async flush(): Promise<void> {
+    await this.flushSemanticIndex();
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;

@@ -1,14 +1,12 @@
 import type { AnswerConfig } from '../config.js';
 import type { Logger } from '../logger.js';
 import { guardedFetch, hostIsPrivate } from '../net-guard.js';
-import { extractReadable, fetchHtml } from '../readable.js';
-import { fetchRobots } from '../robots.js';
-import type { RobotsRules } from '../robots.js';
+import { originRobots } from '../robots.js';
 import { normalizeWhitespace } from '../text.js';
 import type { BeaconDocument, SearchQuery, SearchResponse } from '../types.js';
 import { searchQuerySchema } from '../types.js';
 import { classifyTrust } from './trust.js';
-import { focusSourceText } from './extract.js';
+import { extractPublicDocument, focusSourceText } from './extract.js';
 import type { TrustTier } from './types.js';
 import { evaluateSource, stripLeadingNavList, type SourceEvidence } from './evidence.js';
 import type { WebSearchProvider } from './providers/web-search.js';
@@ -33,6 +31,7 @@ export interface RetrievedSource extends SourceEvidence {
   trustReason: string;
   live: boolean;
   retrievedAt: string;
+  publishedAt?: string;
   /** Plain body text, truncated. */
   text: string;
 }
@@ -75,6 +74,21 @@ const TRUST_ORDER: Record<TrustTier, number> = {
   unverified: 3,
 };
 
+function sourceFetcher(deps: GatherDeps): typeof fetch {
+  const rawFetch = deps.fetchImpl ?? fetch;
+  const network = { allowPrivateHosts: deps.config.allowPrivateHosts };
+  const rulesFor = originRobots(deps.userAgent, guardedFetch(rawFetch, network),
+    deps.config.fetchTimeoutMs, deps.signal);
+  return guardedFetch(rawFetch, {
+    ...network,
+    beforeRequest: async (url) => {
+      const robots = await rulesFor(url.origin);
+      if (robots.status === 'error') throw new Error('robots.txt unavailable');
+      if (!robots.rules.isAllowed(url.pathname + url.search)) throw new Error('blocked by robots.txt');
+    },
+  });
+}
+
 function sourceFromDocument(
   query: string,
   doc: BeaconDocument,
@@ -93,6 +107,7 @@ function sourceFromDocument(
     trustReason: trust.reason,
     live: false,
     retrievedAt: doc.updatedAt,
+    publishedAt: doc.publishedAt,
     text,
     ...evaluateSource(query, doc.title, text, trust.tier),
   };
@@ -133,7 +148,7 @@ async function gatherPinned(
   const warnings: string[] = [];
   const sources: RetrievedSource[] = [];
   const seen = new Set<string>();
-  const robotsCache = new Map<string, RobotsRules>();
+  const fetchImpl = sourceFetcher(deps);
   const unique: string[] = [];
   for (const raw of urls) {
     const key = canonicalUrl(raw);
@@ -152,7 +167,7 @@ async function gatherPinned(
         if (source) return { ok: true as const, source };
         return { ok: false as const, warning: `indexed page had no readable text: ${raw}` };
       }
-      const fetched = await fetchWebPage(query, { title: raw, url: raw }, deps, robotsCache);
+      const fetched = await fetchWebPage(query, { title: raw, url: raw }, deps, fetchImpl);
       if ('error' in fetched) return { ok: false as const, warning: `${raw}: ${fetched.error}` };
       return { ok: true as const, source: fetched };
     }),
@@ -174,11 +189,9 @@ async function fetchWebPage(
   query: string,
   result: { title: string; url: string; snippet?: string },
   deps: GatherDeps,
-  robotsCache: Map<string, RobotsRules>,
+  fetchImpl: typeof fetch,
 ): Promise<RetrievedSource | { error: string; url: string }> {
   const { config, userAgent, signal } = deps;
-  const rawFetch = deps.fetchImpl ?? fetch;
-  const fetchImpl = config.allowPrivateHosts ? rawFetch : guardedFetch(rawFetch);
   let parsed: URL;
   try {
     parsed = new URL(result.url);
@@ -188,34 +201,24 @@ async function fetchWebPage(
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return { error: `unsupported protocol ${parsed.protocol}`, url: result.url };
   }
-  if (!config.allowPrivateHosts && (await hostIsPrivate(parsed.hostname))) {
+  const deadline = AbortSignal.timeout(config.fetchTimeoutMs);
+  const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  if (!config.allowPrivateHosts && (await hostIsPrivate(parsed.hostname, bounded))) {
     return { error: 'private or loopback host (blocked)', url: result.url };
   }
 
-  let robots = robotsCache.get(parsed.origin);
-  if (!robots) {
-    const fetched = await fetchRobots(
-      parsed.origin,
-      userAgent,
-      fetchImpl ?? fetch,
-      config.fetchTimeoutMs,
-    );
-    robots = fetched.rules;
-    robotsCache.set(parsed.origin, robots);
-  }
-  if (!robots.isAllowed(parsed.pathname)) {
-    return { error: 'blocked by robots.txt', url: result.url };
-  }
-
-  const fetched = await fetchHtml(result.url, {
+  const fetched = await extractPublicDocument(result.url, {
     userAgent,
     timeoutMs: config.fetchTimeoutMs,
     fetchImpl,
-    signal,
+    signal: bounded,
+    tikaUrl: config.tikaUrl,
+    firecrawlApiKey: !config.allowPrivateHosts ? config.firecrawlApiKey : undefined,
+    firecrawlAllowedHosts: config.firecrawlAllowedHosts,
   });
   if ('error' in fetched) return { error: fetched.error, url: result.url };
 
-  const readable = extractReadable(fetched.html, fetched.finalUrl);
+  const readable = fetched.document;
   const text = focusSourceText(
     query,
     stripLeadingNavList(normalizeWhitespace(readable?.body ?? '')),
@@ -238,6 +241,7 @@ async function fetchWebPage(
     trustReason: trust.reason,
     live: true,
     retrievedAt: new Date().toISOString(),
+    publishedAt: readable?.publishedAt,
     text,
     ...evaluateSource(query, title, text, trust.tier),
   };
@@ -301,9 +305,9 @@ export async function gatherSources(query: string, deps: GatherDeps): Promise<Ga
       const results = [...fan.results].sort(
         (a, b) => Number(isPrimarySource(query, b.url)) - Number(isPrimarySource(query, a.url)),
       );
-      const robotsCache = new Map<string, RobotsRules>();
+      const fetchImpl = sourceFetcher(deps);
       const settled = await Promise.all(
-        results.slice(0, requested).map((r) => fetchWebPage(query, r, deps, robotsCache)),
+        results.slice(0, requested).map((r) => fetchWebPage(query, r, deps, fetchImpl)),
       );
       let unreachable = 0;
       for (const item of settled) {

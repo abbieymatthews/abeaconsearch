@@ -1,5 +1,8 @@
 import { normalizeName, isInitial, nameWords } from './names.js';
 import { isIP } from 'node:net';
+import { recogniseEntities, type EntityHypothesis } from '../entities/recognition.js';
+import { containsName, matchKey } from '../entities/resolution.js';
+import type { WebResult } from '../answer/providers/web-search.js';
 import { CALCULATION_RE, DOMAIN_RE, NETWORK_QUERY_RE, PLATE_RE } from '../query-patterns.js';
 import { isFunctionWord } from './relevance.js';
 import { primarySourceHosts, primarySubject } from './primary-source.js';
@@ -134,7 +137,7 @@ function looksLikePerson(query: string): boolean {
   if (words.some((word) => /^(?:AI|API|CPU|GPU|VPN|DNS|SQL)$/i.test(word))) return false;
   return words.every((word) => {
     if (isInitial(word)) return true;
-    if (!/^[\p{L}][\p{L}'-]{1,}$/u.test(word)) return false;
+    if (!/^[\p{L}][\p{L}\p{M}'’-]+$/u.test(word)) return false;
     const lower = word.toLowerCase();
     return !isFunctionWord(lower) && !NOT_A_NAME.has(lower);
   });
@@ -159,8 +162,24 @@ export function detectIntent(raw: string): SearchIntent {
   if (q.includes('?') || QUESTION_RE.test(q)) return 'question';
   if (NAVIGATION_RE.test(q)) return 'navigation';
   if (LOCATION_RE.test(q) || UK_POSTCODE_RE.test(q)) return 'location';
-  if (looksLikePerson(q)) return 'person';
+  switch (queryEntities(q)[0]?.kind) {
+    case 'person': return 'person';
+    case 'organisation':
+    case 'institution': return 'company';
+    case 'location': return 'location';
+  }
   return 'general';
+}
+
+export function queryEntities(raw: string) {
+  if (quotedPhrases(raw).length > 0 && !/^["“][^"“”]+["”]$/.test(raw.trim())) return [];
+  const subject = questionCore(stripQuotes(raw)) ?? stripQuotes(raw);
+  return recogniseEntities(subject, looksLikePerson(subject));
+}
+
+export function describeQuery(raw: string) {
+  const normalized = stripQuotes(raw).normalize('NFKC').replace(/\s+/g, ' ');
+  return { original: raw, normalized, entities: queryEntities(raw) };
 }
 
 const SPELLING_FIXES: Record<string, string> = {
@@ -296,12 +315,12 @@ export function queryVariants(
   intent: SearchIntent,
   investigation?: InvestigationOptions,
 ): string[] {
-  const plain = stripQuotes(raw);
+  const { normalized: plain, entities } = describeQuery(raw);
   const out: string[] = [];
   const push = (value: string) => {
     const next = value.trim();
     if (!next) return;
-    if (out.some((existing) => existing.toLowerCase() === next.toLowerCase())) return;
+    if (out.some((existing) => existing.normalize('NFKC').toLowerCase() === next.normalize('NFKC').toLowerCase())) return;
     out.push(next);
   };
 
@@ -329,11 +348,13 @@ export function queryVariants(
 
   const explicitPhrase = quotedPhrases(raw).length > 0;
   if (explicitPhrase) {
+    push(raw.replace(/[“”]/g, '"'));
+    push(plain);
+  } else if (intent === 'person' || intent === 'company' || entities[0]?.kind === 'product') {
     push(`"${plain}"`);
     push(plain);
-  } else if (intent === 'person' || intent === 'company') {
-    push(`"${plain}"`);
-    push(plain);
+    const folded = plain.normalize('NFD').replace(/\p{M}/gu, '').normalize('NFC');
+    if (folded !== plain) push(folded);
     if (intent === 'person') {
       const normalized = normalizeName(plain);
       push(normalized);
@@ -377,8 +398,49 @@ export function queryVariants(
 /** Internal retrieval strategy; never requires a UI mode selector. */
 export function wantsLongtailSources(query: string, intent: SearchIntent): boolean {
   if (intent === 'research') return true;
-  if (['person', 'email', 'phone', 'username', 'ip', 'network', 'location', 'navigation', 'domain'].includes(intent)) return false;
+  if (['email', 'phone', 'username', 'ip', 'network', 'location', 'navigation', 'domain'].includes(intent)) return false;
   return /\b(?:ai|software|cybersecurity|hackbot|chatbot|history|historical|archive|forum|community|open.source|evidence|controversy|criticism|debate|research|independent)\b/i.test(query);
+}
+
+/** Provider text can suggest a source tier, but never supplies an employer or identity claim. */
+export function specialistNeeds(raw: string, intent: SearchIntent, initial: readonly WebResult[], model: readonly EntityHypothesis[] = []) {
+  const analysis = describeQuery(raw);
+  const singleModelEntity = model.length === 1;
+  const best = singleModelEntity ? model[0] : analysis.entities[0];
+  const named = ['person', 'company'].includes(intent) ||
+    singleModelEntity ||
+    (intent === 'general' && best?.kind === 'product') ||
+    (intent === 'question' && /^(?:who[ '?]|tell me about )/i.test(raw) && best?.kind === 'person');
+  const exactHits = named
+    ? initial.filter((hit) => containsName(hit.title, best?.name ?? analysis.normalized))
+    : [];
+  const subject = best?.name ?? analysis.normalized;
+  const scholarly = exactHits.some((hit) =>
+    SCHOLARLY_RE.test(hit.snippet ?? '') ||
+    /\b(?:professor|physicist|mathematician|historian|scientist|university)\b/i.test(hit.snippet ?? ''),
+  );
+  const archival = exactHits.some((hit) => /\b(?:archive|historical|manuscript|biography|obituary)\b/i.test(hit.snippet ?? ''));
+  return { named, subject, scholarly, archival, kind: best?.kind };
+}
+
+export function documentedAliasVariants(subject: string, hits: readonly WebResult[], requestedLanguage?: string): string[] {
+  const exact = hits.map((hit) => hit.entityRecord).filter((record) =>
+    record && matchKey(record.matchedLabel) === matchKey(subject),
+  );
+  if (new Set(exact.map((record) => record?.id)).size !== 1) return [];
+  const language = requestedLanguage?.toLowerCase().split('-')[0];
+  const record = exact[0];
+  const names = record?.names ?? [];
+  const labels = [...(language ? names.filter((name) => name.language === language).map((name) => name.text) : []),
+    record?.label ?? '', ...names.filter((name) => name.language === 'en').map((name) => name.text)];
+  const seen = new Set([subject.normalize('NFKC').toLowerCase()]);
+  return labels.flatMap((label) => {
+    const text = label.trim();
+    const key = text.normalize('NFKC').toLowerCase();
+    if (seen.has(key) || text.length > 120 || !/^[\p{L}\p{N}\p{M} .’'·・-]+$/u.test(text)) return [];
+    seen.add(key);
+    return [`"${text}"`];
+  }).slice(0, 3);
 }
 
 export function buildSearchActions(query: string, intent: SearchIntent): SearchAction[] {

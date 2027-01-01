@@ -19,7 +19,15 @@ export interface Config {
   crawlTimeoutMs: number;
   crawlDelayMs: number;
   crawlAllowPrivateHosts: boolean;
+  crawlQueueEnabled?: boolean;
   maxBodyBytes: number;
+  semanticEmbedUrl?: string;
+  semanticEmbedModel?: string;
+  semanticRerankUrl?: string;
+  entityGraphTransactionUrl?: string;
+  entityGraphAuthorization?: string;
+  entityGraphAllowedHosts?: string[];
+  identityCalibrationFile?: string;
   /** Public website identity (custom domain, product name). */
   site: SiteConfig;
   plate: PlateConfig;
@@ -82,9 +90,16 @@ export interface AnswerConfig {
   openaiBaseUrl: string;
   openaiModel?: string;
   /** Which web-search provider to use, if any. */
-  webSearch?: 'brave' | 'tavily' | 'searxng' | 'mojeek';
+  webSearch?: 'brave' | 'tavily' | 'exa' | 'searxng' | 'mojeek';
   braveApiKey?: string;
   tavilyApiKey?: string;
+  exaApiKey?: string;
+  companiesHouseApiKey?: string;
+  firecrawlApiKey?: string;
+  firecrawlAllowedHosts?: string[];
+  nerUrl?: string;
+  tikaUrl?: string;
+  validateSearchDocuments?: boolean;
   searxngUrl?: string;
   mojeekApiKey?: string;
   /** Maximum number of sources gathered per answer. */
@@ -210,7 +225,7 @@ export interface ConfigOverrides extends Partial<
   tor?: Partial<TorConfig>;
 }
 
-const WEB_SEARCH_PROVIDERS = ['brave', 'tavily', 'searxng', 'mojeek'] as const;
+const WEB_SEARCH_PROVIDERS = ['brave', 'tavily', 'exa', 'searxng', 'mojeek'] as const;
 
 function readWebSearchProvider(): AnswerConfig['webSearch'] {
   const raw = readOptional('ANSWER_WEB_SEARCH')?.toLowerCase();
@@ -262,7 +277,15 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
     crawlTimeoutMs: readInt('BEACON_CRAWL_TIMEOUT_MS', DEFAULT_HTTP_TIMEOUT_MS),
     crawlDelayMs: readInt('BEACON_CRAWL_DELAY_MS', 150),
     crawlAllowPrivateHosts: readBool('BEACON_CRAWL_ALLOW_PRIVATE', false),
+    crawlQueueEnabled: readBool('BEACON_CRAWL_QUEUE_ENABLED', false),
     maxBodyBytes: readInt('BEACON_MAX_BODY_BYTES', 8 * 1024 * 1024),
+    semanticEmbedUrl: readOptional('SEMANTIC_EMBED_URL'),
+    semanticEmbedModel: readOptional('SEMANTIC_EMBED_MODEL'),
+    semanticRerankUrl: readOptional('SEMANTIC_RERANK_URL'),
+    entityGraphTransactionUrl: readOptional('ENTITY_GRAPH_TRANSACTION_URL'),
+    entityGraphAuthorization: readOptional('ENTITY_GRAPH_AUTHORIZATION'),
+    entityGraphAllowedHosts: readList('ENTITY_GRAPH_ALLOWED_HOSTS'),
+    identityCalibrationFile: readOptional('IDENTITY_CALIBRATION_FILE'),
     site: {
       name: siteName,
       url: readString('BEACON_SITE_URL', ''),
@@ -293,6 +316,13 @@ export function loadConfig(overrides: ConfigOverrides = {}): Config {
       webSearch: readWebSearchProvider(),
       braveApiKey: readOptional('BRAVE_SEARCH_API_KEY'),
       tavilyApiKey: readOptional('TAVILY_API_KEY'),
+      exaApiKey: readOptional('EXA_API_KEY'),
+      companiesHouseApiKey: readOptional('COMPANIES_HOUSE_API_KEY'),
+      firecrawlApiKey: readOptional('FIRECRAWL_API_KEY'),
+      firecrawlAllowedHosts: readList('FIRECRAWL_ALLOWED_HOSTS'),
+      nerUrl: readOptional('NER_URL'),
+      tikaUrl: readOptional('TIKA_URL'),
+      validateSearchDocuments: readBool('BEACON_VALIDATE_SEARCH_DOCUMENTS', false),
       searxngUrl: readOptional('SEARXNG_URL'),
       mojeekApiKey: readOptional('MOJEEK_API_KEY'),
       maxSources: readInt('BEACON_ANSWER_MAX_SOURCES', 8),

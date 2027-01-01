@@ -35,6 +35,8 @@ export interface BeaconDocument {
   source?: string;
   createdAt: string;
   updatedAt: string;
+  publishedAt?: string;
+  language?: string;
 }
 
 /** Input accepted when creating or updating a document. */
@@ -45,6 +47,8 @@ export const documentInputSchema = z.object({
   url: z.string().trim().url().max(2048).optional(),
   tags: z.array(z.string().trim().min(1).max(128)).max(64).default([]),
   source: z.string().trim().min(1).max(256).optional(),
+  publishedAt: z.string().datetime().optional(),
+  language: z.string().regex(/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/).max(35).optional(),
 });
 export type DocumentInput = z.infer<typeof documentInputSchema>;
 
@@ -193,4 +197,5 @@ export interface IndexSnapshot {
   version: 1;
   savedAt: string;
   documents: BeaconDocument[];
+  crawlRevisions?: BeaconDocument[];
 }

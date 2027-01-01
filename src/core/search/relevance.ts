@@ -187,7 +187,7 @@ export function canonicalUrl(url: string): string {
       .filter(([key]) => !TRACKING_PARAMS.some((re) => re.test(key)))
       .sort(([a], [b]) => a.localeCompare(b));
     const search = params.length > 0 ? `?${new URLSearchParams(params).toString()}` : '';
-    return `${parsed.protocol}//${parsed.hostname}${path}${search}`;
+    return `${parsed.protocol}//${parsed.host}${path}${search}`;
   } catch {
     return url.trim().toLowerCase();
   }

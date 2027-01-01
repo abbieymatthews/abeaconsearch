@@ -1,5 +1,7 @@
 import type { Config } from '../config.js';
 import type { Logger } from '../logger.js';
+import type { IdentityCalibration } from '../entities/confidence.js';
+import { Neo4jEntityRepository } from '../entities/repository.js';
 import { AnswerService, type EngineLike } from './answer-service.js';
 
 export { AnswerService, AnswerBusyError } from './answer-service.js';
@@ -16,6 +18,7 @@ export interface CreateAnswerServiceOptions {
   engine: EngineLike;
   fetchImpl?: typeof fetch;
   logger?: Logger;
+  identityCalibration?: IdentityCalibration;
 }
 
 /**
@@ -35,5 +38,12 @@ export function createAnswerService(
     userAgent: config.crawlUserAgent,
     fetchImpl: options.fetchImpl,
     logger: options.logger,
+    identityCalibration: options.identityCalibration,
+    entityRepository: config.entityGraphTransactionUrl && config.entityGraphAllowedHosts?.length
+      ? new Neo4jEntityRepository({
+        transactionUrl: config.entityGraphTransactionUrl,
+        authorization: config.entityGraphAuthorization,
+        allowedHosts: config.entityGraphAllowedHosts,
+      }) : undefined,
   });
 }

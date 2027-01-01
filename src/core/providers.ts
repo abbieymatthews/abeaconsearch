@@ -108,6 +108,15 @@ export function listProviders(deps: ProvidersDeps, cache: ProbeCache): ProviderS
         },
         cache,
       ),
+      {
+        id: 'firecrawl',
+        label: 'Firecrawl document extraction',
+        group: 'web',
+        status: config.answer.firecrawlApiKey && config.answer.firecrawlAllowedHosts?.length &&
+          !config.answer.allowPrivateHosts ? 'available' : 'not_configured',
+        detail: 'Only checks allowlisted public originals; status updates after an extraction request',
+        testable: false,
+      },
     ),
     config.lookups.enabled
       ? resolve(
@@ -215,7 +224,9 @@ export function listProviders(deps: ProvidersDeps, cache: ProbeCache): ProviderS
               ? `last request failed: ${health.lastFailureKind.replace(/_/g, ' ')}`
               : 'last request failed',
           }
-        : {}),
+        : Number.isFinite(lastSuccess)
+          ? { status: 'connected' as const, detail: 'responded to a recent request' }
+          : {}),
       health: {
         ...health,
         freshnessMs: Number.isFinite(lastSuccess)

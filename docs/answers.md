@@ -1,9 +1,9 @@
 # Answer weave
 
 Abeekay can return a short written **answer** for a query, not just a list of
-hits. Prefer retrieved sources and cite them; when sources are missing or thin,
-an LLM knowledge fallback still produces an answer (marked unverified). The
-response is explicit about trust, citations, and the narrow deny list.
+hits. Answers only use retrieved evidence. When sources are missing, thin, or
+identity is ambiguous, the response reports that gap rather than inventing
+missing information.
 
 - Web UI: the Search tab auto-runs an answer for question-like queries
   (`?` present, starts with who/what/how/…, or ≥ 4 words). Other queries get a
@@ -35,25 +35,19 @@ response is explicit about trust, citations, and the narrow deny list.
    sentences; the sentences that best cover the query terms (weighted by source
    trust) are selected and kept tied to their source id. Index sources that
    contribute no relevant sentence are dropped.
-3. **Weave** (`src/core/answer/providers/llm.ts`) — the grounded sentences and a
-   short excerpt per source are handed to an LLM that must always answer (no
-   moral refusals), preferring extracts and citing them, then filling gaps from
-   general knowledge when needed. Contested claims are separated into documented
-   facts, allegations, inference, and speculation; credible alternatives and
-   unknowns are called out, and relationships are not inferred from coincidence.
-   Chemistry answers distinguish established educational science from hazardous
-   or illicit production; legal answers identify jurisdiction and date where
-   available; crime and fraud answers emphasize warning signs and investigation;
-   cybersecurity answers cover defensive research, disclosure, and mitigations.
-   Soft model refusals are retried once.
+3. **Weave** (`src/core/answer/providers/llm.ts`) — an optional LLM selects
+   complete, cited sentences from the grounded extracts. It cannot add
+   paraphrases or outside knowledge. Claims matching the consequential
+   assertion checks require stronger evidence; same-name people are never
+   linked by name alone.
    Providers are tried in order: Anthropic (`ANTHROPIC_API_KEY`), then any
    OpenAI-compatible endpoint (`OPENAI_API_KEY` + `BEACON_ANSWER_OPENAI_MODEL`).
    If none is configured, or all fail, the deterministic weave from step 2 is
    used and `synthesizer` is `extractive`.
-4. **Verify** (`src/core/answer/answer-service.ts`) — the woven prose is split
-   back into sentences; `[n]` markers pointing at a non-existent source are
-   dropped, and each sentence is checked for token overlap against the text of
-   the sources it cites. Sentences that fail are marked `supported: false`.
+4. **Verify** (`src/core/answer/answer-service.ts`) — every model-selected
+   sentence must match the cited extract exactly except for whitespace and
+   final punctuation. If verification fails, Beacon uses the deterministic
+   evidence extracts instead.
 
 ## Trust tiers
 
@@ -75,12 +69,22 @@ Assigned from the source URL (`src/core/answer/trust.ts`):
 | `low`    | only `community`/`unverified` sources, or > half the statements unsupported                             |
 | `none`   | no statement could be tied to a source                                                                  |
 
-A `disclaimer` is attached for anything below `high`. When confidence is `none`
-and an LLM is configured, Abeekay still returns an answer — prefixed
-**"Unverified — …"** — generated from whatever extracts exist plus general
-knowledge. With no LLM and no usable sources, the response explains how to
-enable generation or add material. The endpoint always returns a non-empty
-answer for allowed topics.
+A `disclaimer` is attached for anything below `high`. With insufficient
+evidence, Abeekay returns the relevant sources and any supported partial
+extracts, or abstains. Identity-link scores default to conservative model
+scores. To calibrate the displayed link confidence, run
+`npx tsx src/cli/calibrate-identity.ts TRAIN.json EVALUATION.json OUTPUT.json`
+on separate labeled sets of `{ "score": 0.92, "sameEntity": true }` records
+(each file is a JSON array of scored source pairs). Use entity-disjoint splits
+and check the held-out Brier scores before setting `BEACON_IDENTITY_CALIBRATION_FILE`.
+Calibration does not relax the merge rules; one-source candidates are not
+assigned a calibrated pair probability. Candidate graphs are generated per
+answer from public evidence. Optionally set `BEACON_ENTITY_GRAPH_TRANSACTION_URL`
+and `BEACON_ENTITY_GRAPH_ALLOWED_HOSTS` to persist verified professional passages
+from explicitly allowlisted public hosts into a trusted Neo4j database. For
+concurrent writers, install uniqueness constraints on `BeaconEntity.id` and
+`BeaconEvidence.id`. The repository does not store raw queries or treat graph
+membership as proof that two namesakes are the same person.
 
 ## Investigation mode
 
@@ -103,5 +107,4 @@ ethically debatable topics. The only deny list (see
 - physical violence against women
 
 Those queries return `denied: true` with a short fixed message and no sources.
-Everything else is answered from retrieved sources when possible, otherwise
-from an automatic knowledge fallback when an LLM is configured.
+Other topics are answered only to the extent the retrieved evidence supports.

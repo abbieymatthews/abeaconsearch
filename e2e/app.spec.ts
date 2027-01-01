@@ -465,8 +465,8 @@ test('natural-language network queries show request context without host claims'
   await page.goto('/');
   await submitSearch(page, 'What is my IP address');
   const card = page.locator('.primary-card--network');
-  await expect(card).toContainText('Visible IP to Beacon');
-  await expect(card).toContainText('Connected to Beacon');
+  await expect(card).toContainText('Visible IP to Abeekay');
+  await expect(card).toContainText('Connected to Abeekay');
   await expect(card).toContainText(/cannot determine.*Wi-Fi/i);
 });
 
